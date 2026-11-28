@@ -137,6 +137,7 @@ npm install
 npm start                      # compila e abre o app
 npm run dist                   # gera release/YTA-Setup-x.y.z.exe + latest.yml (sem publicar)
 npm run icons                  # regera os ícones (exe/atalhos .ico, bandeja, notificação, extensão)
+npm run ffmpeg                 # baixa o ffmpeg fixado para vendor/ (start e dist já chamam)
 
 npm version patch              # sobe a versão (commit + tag)
 npm run release -- "- Novidade 1" "- Novidade 2"
@@ -259,6 +260,8 @@ cookies.
 - O yt-dlp usa o próprio YTA como motor JavaScript (Node embutido), que ele exige para o YouTube.
 - O `yt-dlp.exe` oficial é baixado do GitHub na primeira abertura (para `%APPDATA%\yta\bin`) e
   atualizado a cada abertura — o YouTube quebra versões antigas com frequência.
-- O yt-dlp só baixa; a gravação final é feita pelo ffmpeg (`ffmpeg-static`), que informa o
+- O yt-dlp só baixa; a gravação final é feita pelo ffmpeg (build "essentials" da gyan.dev, a fonte
+  de Windows indicada pelo ffmpeg.org; versão fixada em `scripts/fetch-ffmpeg.mjs` e conferida por
+  SHA-256, que `npm start` e `npm run dist` baixam para `vendor/` quando falta), que informa o
   progresso real. O arquivo nunca sobrescreve outro: se o nome existe, vira "Nome (2).m4a".
 - Pasta, formato e qualidade escolhidos ficam lembrados.

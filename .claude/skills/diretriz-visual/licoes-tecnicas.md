@@ -165,3 +165,10 @@ foco, tipografia ou fazer codemod.
     seguia). Estado que outro processo consulta não pode depender só do relatório periódico: o
     principal registra o item na hora em que o aceita, e quem consulta tolera alguns segundos de
     "ainda não existe" no começo.
+45. **ffmpeg fixado em vez do ffmpeg-static (nov/2026):** o pacote parou no ffmpeg 6.1.1 (dez/2023)
+    e o ffmpeg abre mídia baixada da internet. Agora `scripts/fetch-ffmpeg.mjs` baixa o build
+    "essentials" da gyan.dev (versão e SHA-256 fixados; o hash tem de bater no `.sha256` da gyan.dev
+    E no digest do GitHub) para `vendor/`, que vai em `resources/ffmpeg`. Ao trocar de versão,
+    comparar com o antigo: codificadores do app (aac, libopus, libmp3lame, libx264, nvenc/qsv/amf),
+    decodificadores (o essentials decodifica AV1 por libaom, sem libdav1d) e o teste das conversões
+    pelo caminho do app (run-job), incluindo um vídeo real do YouTube (junta vídeo e áudio).

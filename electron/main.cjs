@@ -6,8 +6,11 @@ const { autoUpdater } = require('electron-updater');
 const bridge = require('./bridge.cjs');
 const accel = require('./accel.cjs');
 
-// Em pacote, o binário do ffmpeg-static fica fora do asar.
-const ffmpegPath = require('ffmpeg-static').replace('app.asar', 'app.asar.unpacked');
+// ffmpeg (build "essentials" da gyan.dev, versão fixada e conferida por SHA-256 em
+// scripts/fetch-ffmpeg.mjs): no app instalado fica em resources/ffmpeg; rodando do código, em vendor/.
+const ffmpegPath = app.isPackaged
+  ? path.join(process.resourcesPath, 'ffmpeg', 'ffmpeg.exe')
+  : path.join(__dirname, '..', 'vendor', 'ffmpeg.exe');
 
 // Testes automáticos: perfil isolado (nunca no app instalado) — histórico, fila, ajustes e o
 // localStorage à parte do usuário. O Electron não lê o APPDATA do ambiente; tem de ser aqui,
