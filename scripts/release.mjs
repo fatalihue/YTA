@@ -5,7 +5,7 @@
 //   npm version patch            (ou minor/major: sobe a versão, faz commit e cria a tag)
 //   npm run release -- "- Novidade 1" "- Novidade 2"   (notas opcionais; sem elas, o GitHub gera)
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 // Sem shell (argumentos com espaço chegam inteiros); só o npm, que é um .cmd no Windows, precisa dele.
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', shell: cmd === 'npm' && process.platform === 'win32' });
@@ -27,8 +27,19 @@ try {
   if (e.status === undefined) throw e; // gh ausente
 }
 
+// As notas vão também para o latest.yml (electron-builder lê build/release-notes.md): é o "O que
+// mudou" da tela de atualização dos apps instalados.
+const notes = process.argv.slice(2).join('\n');
+const notesFile = 'build/release-notes.md';
+if (notes) writeFileSync(notesFile, `${notes}\n`);
+else rmSync(notesFile, { force: true });
+
 console.log(`\n▶ Gerando o instalador ${version}…`);
-run('npm', ['run', 'dist']);
+try {
+  run('npm', ['run', 'dist']);
+} finally {
+  rmSync(notesFile, { force: true });
+}
 
 const files = [`release/YTA-Setup-${version}.exe`, `release/YTA-Setup-${version}.exe.blockmap`, 'release/latest.yml'];
 for (const f of files) if (!existsSync(f)) fail(`Arquivo esperado não foi gerado: ${f}`);
@@ -39,7 +50,6 @@ if (!out('git', ['tag', '--list', tag])) run('git', ['tag', tag]);
 run('git', ['push', 'origin', 'main']);
 run('git', ['push', 'origin', tag]);
 
-const notes = process.argv.slice(2).join('\n');
 console.log(`\n▶ Publicando a release ${tag}…`);
 run('gh', [
   'release', 'create', tag, ...files,

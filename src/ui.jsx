@@ -396,7 +396,7 @@ export function Mark({ size = 22 }) {
   return (
     <span
       aria-hidden
-      className="inline-flex shrink-0 items-center justify-center bg-ink text-ink-fg"
+      className="inline-flex shrink-0 items-center justify-center border border-mark-edge bg-mark text-mark-fg"
       style={{ width: size, height: size, borderRadius: Math.round(size * 0.27) }}
     >
       <svg width={glyph} height={glyph} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">

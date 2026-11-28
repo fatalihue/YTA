@@ -5,6 +5,7 @@ import { TitleBar } from './TitleBar.jsx';
 import { Banner, BatchCard, ClipChip, LinkBar, PreviewCard } from './Compose.jsx';
 import { DownloadList } from './DownloadList.jsx';
 import { Settings } from './Settings.jsx';
+import { UpdateDialog } from './UpdateDialog.jsx';
 import { ACTIVE, PENDING, setPlaces, siteLabel } from './labels.js';
 
 const api = window.yta;
@@ -112,6 +113,11 @@ export default function App() {
   const [playlistChoice, setPlaylistChoice] = useState('video');
   const [tool, setTool] = useState({ state: 'pending' });
   const [update, setUpdate] = useState({ state: 'idle' });
+  // Tela da atualização: abre sozinha quando a versão nova termina de baixar; "Depois" fecha (só
+  // essa versão) e o aviso da barra de título ou dos Ajustes reabre.
+  const [updateSeen, setUpdateSeen] = useState(null);
+  const [updateAsked, setUpdateAsked] = useState(false);
+  const updateOpen = update.state === 'ready' && (updateAsked || update.version !== updateSeen);
   const [loggedIn, setLoggedIn] = useState(false);
   // idle | waiting (janela do navegador aberta) | checking; browser = Chrome/Edge; error da última tentativa
   const [loginState, setLoginState] = useState({ state: 'idle', browser: null, error: '', sites: {} });
@@ -823,13 +829,13 @@ export default function App() {
       <TitleBar
         ref={settingsButton}
         update={update}
-        busy={items.some((it) => ACTIVE.includes(it.phase))}
+        onUpdate={() => setUpdateAsked(true)}
         settingsOpen={settingsOpen}
         onSettings={() => setSettingsOpen((v) => !v)}
       />
 
       {empty ? (
-        <main className="flex min-h-0 flex-1 flex-col" inert={settingsOpen}>
+        <main className="flex min-h-0 flex-1 flex-col" inert={settingsOpen || updateOpen}>
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-20 pb-18">
             <Mark size={44} />
             <h1 className="mt-5 font-display text-title font-semibold">Cole um link</h1>
@@ -858,7 +864,7 @@ export default function App() {
           </p>
         </main>
       ) : (
-        <main className="flex min-h-0 flex-1 flex-col" inert={settingsOpen}>
+        <main className="flex min-h-0 flex-1 flex-col" inert={settingsOpen || updateOpen}>
           <div className="flex shrink-0 flex-col gap-2 px-6 pt-2">
             {bar}
             {inputError && (
@@ -963,7 +969,18 @@ export default function App() {
           onLogin={() => login()}
           onLogout={logout}
           update={update}
+          onUpdate={() => setUpdateAsked(true)}
+        />
+      )}
+
+      {updateOpen && (
+        <UpdateDialog
+          update={update}
           busy={items.some((it) => ACTIVE.includes(it.phase))}
+          onClose={() => {
+            setUpdateSeen(update.version);
+            setUpdateAsked(false);
+          }}
         />
       )}
 

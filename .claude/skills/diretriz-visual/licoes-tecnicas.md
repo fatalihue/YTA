@@ -139,3 +139,13 @@ foco, tipografia ou fazer codemod.
 39. **Script de página da extensão:** aceitar só eventos com `isTrusted` (a página pode disparar
     `pointermove` e `.click()` sintéticos e baixar sem o usuário); `aria-live` nunca em texto que
     muda várias vezes por segundo (bytes, velocidade) — o leitor de tela não para de falar.
+40. **Ícones no Windows:** um PNG de 256 reduzido pelo Windows para 16/20/24 px fica borrado e a
+    seta some; o `.ico` precisa de cada tamanho desenhado à parte (16, 20, 24, 32, 40, 48, 64, 96,
+    128, 256). Bitmap clássico até 48 px, PNG daí para cima. A bandeja carrega o `.ico` do DISCO
+    (LoadImage): dentro do app.asar não existe — `asarUnpack` + trocar `app.asar` por
+    `app.asar.unpacked` no caminho. Nas janelas, sem `icon` o Windows usa o do exe (o melhor).
+41. **Testar o atualizador sem estragar o app instalado:** o cache do electron-updater é
+    `%LOCALAPPDATA%\<updaterCacheDirName>` e o do app instalado guarda a versão já baixada, que ele
+    instala ao sair. O teste aponta `updateConfigPath` para um yml com outro `updaterCacheDirName`,
+    nunca instala (`autoInstallOnAppQuit` falso e `installUpdate` inerte no modo de teste) e confere o
+    cache real antes e depois.

@@ -15,6 +15,9 @@ const ffmpegPath = require('ffmpeg-static').replace('app.asar', 'app.asar.unpack
 if (!app.isPackaged && process.env.YTA_TEST_USERDATA) app.setPath('userData', process.env.YTA_TEST_USERDATA);
 
 const YTDLP_URL = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe';
+// Ícone das janelas: no app instalado, nenhum — o Windows usa o do YTA.exe (o .ico com todos os
+// tamanhos, recomendado pelo Electron); rodando do código, o do Electron seria o padrão.
+const windowIcon = app.isPackaged ? undefined : path.join(__dirname, 'icon.png');
 const binDir = path.join(app.getPath('userData'), 'bin');
 const ytdlpPath = path.join(binDir, 'yt-dlp.exe');
 const workRoot = path.join(app.getPath('temp'), 'yta');
@@ -872,7 +875,7 @@ function openDialog(kind, data, { focus = true, slot = 0, onWindow } = {}) {
       alwaysOnTop: true,
       show: false,
       title: kind === 'ask' ? 'Baixar arquivo' : 'Baixando',
-      icon: path.join(__dirname, 'tray.png'),
+      icon: windowIcon,
       titleBarStyle: 'hidden',
       titleBarOverlay: { color: chromeColors().bg, symbolColor: chromeColors().symbol, height: 36 },
       backgroundColor: chromeColors().bg,
@@ -1716,31 +1719,52 @@ async function logout() {
 
 /*
  * Atualização automática (como o TrueReplayer): ao abrir e a cada 4 h o app procura uma versão
- * nova, baixa em segundo plano e avisa a interface; "Reiniciar" instala na hora, senão instala
- * ao fechar. O feed é o latest.yml da release mais recente, lido pelo endereço fixo
+ * nova e baixa em segundo plano; pronta, a interface mostra a tela da atualização (o que mudou,
+ * "Reiniciar e atualizar" ou "Depois", que instala ao sair do YTA). Com a janela escondida na
+ * bandeja, uma notificação avisa. O feed é o latest.yml da release mais recente, lido pelo endereço fixo
  * releases/latest/download (sem a API do GitHub, que já devolveu lista vazia para o
  * TrueReplayer e não gasta o limite de 60 consultas/hora). Configurado em package.json > build.publish.
  */
 let updateState = { state: 'idle', current: app.getVersion() };
+let updaterTest = false; // feed de teste local: baixa e mostra, mas nunca instala
 function setUpdate(next) {
   updateState = { ...next, current: app.getVersion() };
   send('update-state', updateState);
 }
 
+/** Notas da versão (latest.yml > releaseNotes): texto simples, uma novidade por linha. */
+function releaseNotesText(notes) {
+  const raw = Array.isArray(notes) ? notes.map((n) => n?.note || '').join('\n') : String(notes || '');
+  return raw.replace(/<[^>]+>/g, '').replace(/\r/g, '').trim().slice(0, 2000) || null;
+}
+
 function setupUpdater() {
-  // Teste local: YTA_UPDATE_URL aponta para um servidor em localhost (nunca outro endereço).
+  // Teste local (só fora do app instalado): YTA_UPDATE_URL aponta para um servidor em localhost
+  // (nunca outro endereço), com o cache do atualizador numa pasta à parte — a do app instalado
+  // (%LOCALAPPDATA%\yta-updater) guarda a versão que ele já baixou e vai instalar.
   const testUrl = process.env.YTA_UPDATE_URL;
-  const localTest = testUrl && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(testUrl);
+  const localTest = !app.isPackaged && testUrl && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(testUrl);
   if (!app.isPackaged && !localTest) return;
   if (localTest) {
-    autoUpdater.setFeedURL({ provider: 'generic', url: testUrl });
-    autoUpdater.forceDevUpdateConfig = !app.isPackaged;
+    updaterTest = true;
+    const config = path.join(app.getPath('userData'), 'dev-app-update.yml');
+    fs.writeFileSync(config, `provider: generic\nurl: ${testUrl}\nupdaterCacheDirName: yta-updater-test\n`);
+    autoUpdater.updateConfigPath = config;
+    autoUpdater.forceDevUpdateConfig = true;
   }
   autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.on('update-available', (info) => setUpdate({ state: 'downloading', version: info.version, percent: 0 }));
-  autoUpdater.on('download-progress', (p) => setUpdate({ state: 'downloading', version: updateState.version, percent: p.percent }));
-  autoUpdater.on('update-downloaded', (info) => setUpdate({ state: 'ready', version: info.version }));
+  autoUpdater.autoInstallOnAppQuit = !updaterTest;
+  autoUpdater.on('update-available', (info) =>
+    setUpdate({ state: 'downloading', version: info.version, percent: 0, notes: releaseNotesText(info.releaseNotes) }),
+  );
+  autoUpdater.on('download-progress', (p) => setUpdate({ ...updateState, state: 'downloading', percent: p.percent }));
+  autoUpdater.on('update-downloaded', (info) => {
+    setUpdate({ state: 'ready', version: info.version, notes: releaseNotesText(info.releaseNotes) });
+    // YTA só na bandeja: avisa; o clique abre a janela, que já mostra a tela da atualização.
+    if (!win || win.isDestroyed() || !win.isVisible()) {
+      bridge.notify('Nova versão do YTA', `A versão ${info.version} está pronta para instalar.`, () => bridge.showWindow());
+    }
+  });
   autoUpdater.on('error', (err) => {
     // Sem internet ou GitHub fora do ar: tenta de novo na próxima verificação, sem incomodar.
     console.warn('[update]', err?.message || err);
@@ -1752,9 +1776,9 @@ function setupUpdater() {
 }
 
 function installUpdate() {
-  if (updateState.state !== 'ready') return;
-  for (const id of jobs.keys()) cancelJob(id);
-  // Instalação silenciosa e reabre o app já atualizado.
+  if (updateState.state !== 'ready' || updaterTest) return;
+  // Sai pelo caminho normal (before-quit): os downloads em andamento guardam o que já veio e a fila
+  // volta e continua quando o app reabre, já atualizado. Instalação silenciosa.
   setImmediate(() => autoUpdater.quitAndInstall(true, true));
 }
 
@@ -1795,7 +1819,7 @@ function createWindow() {
     minWidth: 600,
     minHeight: 560,
     title: 'YTA',
-    icon: path.join(__dirname, 'tray.png'),
+    icon: windowIcon,
     show: false, // aparece em ready-to-show; aberto pela extensão, fica só na bandeja
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: c.bg, symbolColor: c.symbol, height: 44 },

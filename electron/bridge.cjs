@@ -204,8 +204,10 @@ function trayMenu() {
 }
 
 function createTray() {
-  const icon = nativeImage.createFromPath(path.join(__dirname, 'tray.png'));
-  tray = new Tray(icon);
+  // .ico com todos os tamanhos: o Windows pega o da escala da tela (16 a 32 px), sem reduzir um
+  // grande. Ele lê o arquivo do disco, então no app instalado o .ico fica fora do app.asar
+  // (package.json > asarUnpack).
+  tray = new Tray(path.join(__dirname, 'icon.ico').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`));
   tray.setToolTip('YTA');
   tray.setContextMenu(trayMenu());
   tray.on('click', showWindow);
@@ -219,7 +221,7 @@ function quit() {
 const shown = new Set();
 function notify(title, body, onClick) {
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title, body, icon: path.join(__dirname, 'tray.png'), silent: true });
+  const n = new Notification({ title, body, icon: path.join(__dirname, 'icon.png'), silent: true });
   shown.add(n);
   const release = () => shown.delete(n);
   n.on('click', () => {
@@ -482,6 +484,7 @@ function init(context) {
 }
 
 module.exports = {
+  notify,
   enqueue,
   downloadPrefs,
   setDownloadPrefs,

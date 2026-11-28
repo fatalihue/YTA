@@ -15,13 +15,16 @@ O instalador não é assinado: na primeira vez o SmartScreen pode avisar — "Ma
 
 ### Atualização automática
 
-Ao abrir (e a cada 4 h) o YTA procura uma versão nova, baixa em segundo plano e mostra
-"Versão X pronta · Reiniciar" na barra de título. Reiniciando, ele instala em
-silêncio e reabre já atualizado; se não, instala ao fechar o app. Com downloads em andamento, ele
-espera — não interrompe a fila.
+Não precisa procurar: ao abrir (e a cada 4 h) o YTA confere se há versão nova e a baixa em
+segundo plano ("Baixando a versão X… N%" na barra de título). Quando termina, aparece a tela
+**Nova versão do YTA**, com o que mudou e a pergunta: **Reiniciar e atualizar** instala em silêncio e
+reabre já atualizado — downloads em andamento guardam o que já veio e continuam depois —; **Depois**
+fecha, e ela instala quando você sair do YTA (o aviso "Versão X pronta" na barra de título e nos
+Ajustes reabre a tela). Com o YTA só na bandeja, uma notificação avisa.
 
 O feed é o `latest.yml` da release mais recente, lido pelo endereço fixo
-`releases/latest/download/` (sem a API do GitHub, como no TrueReplayer).
+`releases/latest/download/` (sem a API do GitHub, como no TrueReplayer). As notas passadas ao
+`npm run release` vão para o `latest.yml` (via `build/release-notes.md`) e viram o "O que mudou".
 
 ## A janela
 
@@ -133,15 +136,17 @@ avisam por notificação do Windows ("Salvo: …" — clique para abrir a pasta)
 npm install
 npm start                      # compila e abre o app
 npm run dist                   # gera release/YTA-Setup-x.y.z.exe + latest.yml (sem publicar)
-npm run icons                  # regera os ícones (app, bandeja, extensão)
+npm run icons                  # regera os ícones (exe/atalhos .ico, bandeja, notificação, extensão)
 
 npm version patch              # sobe a versão (commit + tag)
 npm run release -- "- Novidade 1" "- Novidade 2"
 ```
 
 Testes automáticos podem abrir o app de desenvolvimento num perfil isolado: `YTA_TEST_USERDATA`
-(histórico, fila, ajustes, localStorage) e `YTA_TEST_DOWNLOADS` (Downloads, Música e Vídeos). O app
-instalado ignora os dois.
+(histórico, fila, ajustes, localStorage) e `YTA_TEST_DOWNLOADS` (Downloads, Música e Vídeos). Para a
+tela de atualização, `YTA_UPDATE_URL` aponta para um feed em localhost: baixa para
+`%LOCALAPPDATA%\yta-updater-test` (não o cache do app instalado) e nunca instala. O app instalado
+ignora os três.
 
 `npm run release` exige a árvore limpa no `main`, gera o instalador, envia o código e a tag e cria a
 release (marcada como *latest*) com o instalador, o `.blockmap` e o `latest.yml` — os arquivos que

@@ -74,10 +74,16 @@
   /* Tinta de botão só de ícone: a secundária (ícone precisa de 3:1). */
   --color-text-icon: #a7acb4;
 
-  /* Tinta: a ação principal, interruptor ligado, marca do app. Hover se afasta do fundo. */
+  /* Tinta: a ação principal e o interruptor ligado. Hover se afasta do fundo. */
   --color-ink: #f2f3f5;
   --color-ink-hover: #ffffff;
   --color-ink-fg: #0f1012;
+
+  /* Marca do app (o ícone): sempre preta com a seta branca, como os ícones do Windows e da
+     extensão. No escuro, um contorno para o quadrado não sumir no fundo. */
+  --color-mark: #0f1012;
+  --color-mark-fg: #ffffff;
+  --color-mark-edge: #3a3d44;
 
   --color-accent: #8ea6ff;              /* texto/ícone em accent (raro) */
   --color-accent-solid: #7c9cff;        /* progresso andando, anel de foco */
@@ -120,6 +126,7 @@
   --color-ink: #17181a;
   --color-ink-hover: #2c2e32;
   --color-ink-fg: #ffffff;
+  --color-mark-edge: #0f1012;
   --color-accent: #2f50d6;
   --color-accent-solid: #3557e0;
   --color-accent-solid-hover: #2a4bd0;

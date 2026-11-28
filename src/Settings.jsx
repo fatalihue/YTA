@@ -18,7 +18,7 @@ const MP3_QUALITIES = [
  */
 export function Settings({
   onClose, prefs, setPrefs, folderAudio, folderVideo, onChooseFolder, bitrate, setBitrate, compat, setCompat,
-  login, loggedIn, onLogin, onLogout, update, busy,
+  login, loggedIn, onLogin, onLogout, update, onUpdate,
 }) {
   const panelRef = useRef(null);
   // O foco vai para o PAINEL (não para o X): sem anel nem dica piscando ao abrir; o Tab segue dali.
@@ -154,13 +154,11 @@ export function Settings({
             <div className="flex min-h-9 items-center gap-2 text-minor text-text-tertiary">
               <span className="tabular-nums">Versão {prefs?.version}</span>
               <span aria-hidden>·</span>
-              {update.state === 'ready' && busy ? (
-                <span>versão {update.version} pronta · instala ao fechar</span>
-              ) : update.state === 'ready' ? (
+              {update.state === 'ready' ? (
                 <>
                   <span>versão {update.version} pronta</span>
-                  <Button variant="ghost" size="sm" onClick={() => api.installUpdate()}>
-                    Reiniciar e atualizar
+                  <Button variant="ghost" size="sm" onClick={onUpdate}>
+                    Atualizar…
                   </Button>
                 </>
               ) : update.state === 'downloading' ? (
