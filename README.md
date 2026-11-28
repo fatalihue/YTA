@@ -145,8 +145,10 @@ npm run release -- "- Novidade 1" "- Novidade 2"
 Testes automáticos podem abrir o app de desenvolvimento num perfil isolado: `YTA_TEST_USERDATA`
 (histórico, fila, ajustes, localStorage) e `YTA_TEST_DOWNLOADS` (Downloads, Música e Vídeos). Para a
 tela de atualização, `YTA_UPDATE_URL` aponta para um feed em localhost: baixa para
-`%LOCALAPPDATA%\yta-updater-test` (não o cache do app instalado) e nunca instala. O app instalado
-ignora os três.
+`%LOCALAPPDATA%\yta-updater-test` (não o cache do app instalado) e nunca instala. Em modo de teste o
+servidor local usa as portas 47831–47833 (o YTA instalado usa 47821–47823), e o teste da extensão
+carrega uma cópia dela apontada para essas portas: dá para testar com o YTA de verdade aberto. O app
+instalado ignora os três; só ele registra o `yta://`.
 
 `npm run release` exige a árvore limpa no `main`, gera o instalador, envia o código e a tag e cria a
 release (marcada como *latest*) com o instalador, o `.blockmap` e o `latest.yml` — os arquivos que

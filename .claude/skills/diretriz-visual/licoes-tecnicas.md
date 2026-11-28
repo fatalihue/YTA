@@ -149,3 +149,19 @@ foco, tipografia ou fazer codemod.
     instala ao sair. O teste aponta `updateConfigPath` para um yml com outro `updaterCacheDirName`,
     nunca instala (`autoInstallOnAppQuit` falso e `installUpdate` inerte no modo de teste) e confere o
     cache real antes e depois.
+42. **Teste com o YTA do usuário aberto (nov/2026):** o app de teste é isolado por perfil, mas a
+    extensão sempre tenta a porta 47821 primeiro e o teste de captura mandava direto para ela — com o
+    YTA instalado rodando, um M4A de teste foi para a pasta Música e o histórico reais e janelas
+    "Baixar arquivo" abriram na tela do usuário. Agora o modo de teste usa as portas 47831–47833, a
+    extensão do Edge de teste é uma CÓPIA apontada para elas, e os testes param se o YTA de teste não
+    responder na porta de teste. Conferir sempre o estado do YTA real antes e depois.
+43. **`yta://` registrado pelo app de desenvolvimento:** rodar o app pelo código chamava
+    `setAsDefaultProtocolClient` com o Electron do repositório, trocando o protocolo do YTA instalado
+    (a extensão passaria a abrir a cópia de desenvolvimento, com o perfil real). Só o app instalado
+    registra; ele se registra de novo a cada abertura.
+44. **Janela escondida atrasa os timers da interface (~1 s):** o YTA vive na bandeja, e o
+    relatório da fila (debounce de 250 ms) chegava ao processo principal depois de 1 s; o botão do
+    vídeo consultava o item novo antes disso, ouvia "sumiu" e parava de acompanhar (o download
+    seguia). Estado que outro processo consulta não pode depender só do relatório periódico: o
+    principal registra o item na hora em que o aceita, e quem consulta tolera alguns segundos de
+    "ainda não existe" no começo.

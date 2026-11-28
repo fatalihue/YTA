@@ -18,7 +18,11 @@ const fs = require('node:fs');
 
 const EXTENSION_ID = 'eehgfpphodgneiebkbdffnjneljodbke';
 const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}`;
-const PORTS = [47821, 47822, 47823]; // a extensão tenta na mesma ordem
+// A extensão tenta na mesma ordem. Testes automáticos (perfil isolado, fora do app instalado) usam
+// outras portas: com o YTA do usuário aberto, nada do teste chega a ele (a extensão de teste é uma
+// cópia apontada para estas).
+const TEST = !app.isPackaged && Boolean(process.env.YTA_TEST_USERDATA);
+const PORTS = TEST ? [47831, 47832, 47833] : [47821, 47822, 47823];
 const PROTOCOL = 'yta';
 
 let ctx = null; // { getWin, probe, capture, askDownload, openProgress, hasProgress, progressUpdate, discardWork, rendererReady }
@@ -106,9 +110,10 @@ function startsHidden() {
   return process.argv.some((a) => a.startsWith(`${PROTOCOL}://`) || a === '--hidden');
 }
 
+// Só o app instalado registra o yta:// (é por ele que a extensão abre o YTA fechado). Rodando do
+// código, registrar trocava o do YTA instalado pelo Electron de desenvolvimento.
 function registerProtocol() {
   if (app.isPackaged) app.setAsDefaultProtocolClient(PROTOCOL);
-  else app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [path.resolve(process.argv[1])]);
 }
 
 function handleProtocol(link) {
@@ -249,6 +254,10 @@ function enqueue(request) {
   }).then((r) => {
     if (r.ok) {
       fromExtension.add(r.id);
+      // Conta o item já agora: a interface só manda o estado no próximo relatório (com a janela
+      // escondida na bandeja, o Windows atrasa isso ~1 s) e o botão do vídeo, consultando antes,
+      // ouvia "sumiu" e parava de acompanhar.
+      if (!items.has(r.id)) items.set(r.id, { id: r.id, url: request.url, title: request.title || null, format: request.format || null, kind: request.kind || null, phase: 'queued' });
       // Janela de andamento (botão do vídeo ou download capturado); sem ela, a notificação de sempre.
       const shown = r.existing ? ctx.hasProgress(r.id) : ctx.openProgress({ id: r.id, ...request });
       if (shown) return r;

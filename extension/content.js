@@ -411,13 +411,17 @@
   }
 
   async function follow(url) {
+    let misses = 0;
     for (;;) {
       await sleep(1000);
       const job = jobs.get(url);
       if (!job?.id) return;
       const s = await ask({ type: 'status', id: job.id });
       if (!s) continue;
-      jobs.set(url, { ...job, phase: s.phase, percent: s.percent, part: s.part, copy: s.copy, error: s.error });
+      // Recém-pedido, o YTA pode ainda não ter contado o item: "sumiu" só vale depois de ele aparecer
+      // (ou de alguns segundos sem aparecer).
+      if (s.phase === 'gone' && !job.seen && ++misses < 6) continue;
+      jobs.set(url, { ...job, seen: true, phase: s.phase, percent: s.percent, part: s.part, copy: s.copy, error: s.error });
       if (url === videoUrl) render();
       if (['done', 'error', 'cancelled', 'gone', 'offline'].includes(s.phase)) return;
     }
