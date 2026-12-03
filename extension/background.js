@@ -5,6 +5,57 @@
 const PORTS = [47821, 47822, 47823]; // mesma ordem que o app tenta
 let port = null;
 
+/* ---------- Chave geral e o aviso no ícone ----------
+ * Desligada (popup), a extensão não faz nada: sem botão nos vídeos (o script da página lê a mesma
+ * chave), sem captura de downloads e sem clique direito; o ícone fica apagado. Ligada com o YTA
+ * fechado, um ponto discreto no ícone avisa (atualizado a cada conversa com o app e pelo ping de
+ * cada minuto). */
+let enabled = true;
+let appOnline = null; // null: ainda não se sabe
+// O serviço de fundo dorme e acorda: o último estado do app fica na sessão (o ponto não pisca).
+const ready = Promise.all([chrome.storage.sync.get('enabled'), chrome.storage.session.get('appOnline')]).then(([sync, session]) => {
+  enabled = sync.enabled !== false;
+  if (appOnline === null && typeof session.appOnline === 'boolean') appOnline = session.appOnline;
+});
+
+function updateAction() {
+  if (!enabled) {
+    chrome.action.setIcon({ path: { 16: 'icons/off-16.png', 32: 'icons/off-32.png' } });
+    chrome.action.setBadgeText({ text: '' });
+    chrome.action.setTitle({ title: 'YTA · desligado' });
+    return;
+  }
+  chrome.action.setIcon({ path: { 16: 'icons/16.png', 32: 'icons/32.png' } });
+  const closed = appOnline === false;
+  // Um espaço vira um ponto (o selo vazio): discreto, sem número nem "!".
+  chrome.action.setBadgeText({ text: closed ? ' ' : '' });
+  if (closed) chrome.action.setBadgeBackgroundColor({ color: '#e8a33d' });
+  chrome.action.setTitle({ title: closed ? 'YTA · o app está fechado' : 'YTA' });
+}
+function setAppOnline(on) {
+  if (on === appOnline) return;
+  appOnline = on;
+  chrome.storage.session.set({ appOnline: on });
+  updateAction();
+}
+
+/* Clique direito: "Baixar com o YTA" em links, páginas e vídeos (só com a extensão ligada). */
+function syncMenus() {
+  chrome.contextMenus.removeAll(() => {
+    if (!enabled) return;
+    chrome.contextMenus.create({ id: 'yta-link', title: 'Baixar com o YTA', contexts: ['link'] });
+    chrome.contextMenus.create({ id: 'yta-page', title: 'Baixar esta página com o YTA', contexts: ['page', 'video'] });
+  });
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'sync' || !changes.enabled) return;
+  enabled = changes.enabled.newValue !== false;
+  updateAction();
+  syncMenus();
+});
+ready.then(updateAction);
+
 async function call(path, { method = 'GET', body } = {}) {
   const candidates = port ? [port, ...PORTS.filter((p) => p !== port)] : PORTS;
   for (const p of candidates) {
@@ -16,12 +67,14 @@ async function call(path, { method = 'GET', body } = {}) {
       });
       if (res.status === 403 || res.status === 404) continue; // outra coisa nessa porta
       port = p;
+      setAppOnline(true);
       return await res.json();
     } catch {
       // nada escutando nessa porta
     }
   }
   port = null;
+  setAppOnline(false);
   return null; // YTA fechado
 }
 
@@ -183,6 +236,8 @@ async function cookiesFor(urls) {
 }
 
 async function offerToYta(item) {
+  await ready;
+  if (!enabled) return false; // chave geral desligada: o navegador baixa sozinho
   const url = item.finalUrl || item.url;
   // blob:, data: (gerados pela página) ficam no navegador
   if (!/^https?:/i.test(url) || !/^https?:/i.test(item.url)) return false;
@@ -230,16 +285,15 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 chrome.runtime.onStartup.addListener(() => ping());
 
-/* Clique direito: "Baixar com o YTA" em links, páginas e vídeos, com a última escolha. */
 chrome.runtime.onInstalled.addListener(() => {
   ping();
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: 'yta-link', title: 'Baixar com o YTA', contexts: ['link'] });
-    chrome.contextMenus.create({ id: 'yta-page', title: 'Baixar esta página com o YTA', contexts: ['page', 'video'] });
-  });
+  ready.then(syncMenus);
 });
 
+/* Clique direito, com a última escolha. */
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  await ready;
+  if (!enabled) return;
   const url = info.menuItemId === 'yta-link' ? info.linkUrl : info.pageUrl || tab?.url;
   if (!url) return;
   const { choice } = await chrome.storage.sync.get('choice');

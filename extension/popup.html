@@ -7,24 +7,24 @@
       /* Tokens do YTA 2.0 (Grafite), nos dois temas do sistema — os mesmos do app. */
       :root {
         color-scheme: dark;
-        --base: #0f1012; --elevated: #202226; --hairline: #222428; --strong: #3a3d44;
+        --base: #0f1012; --hairline: #222428; --strong: #3a3d44;
         --text: #edeef0; --muted: #a7acb4; --faint: #868c95;
         --ink: #f2f3f5; --ink-hover: #ffffff; --ink-fg: #0f1012;
-        --accent: #7c9cff; --track: #26282c; --ok: #5cd38a; --err: #ff7b7b; --wash: rgba(255, 255, 255, 0.06);
+        --accent: #7c9cff; --track: #26282c; --ok: #5cd38a; --warn: #e8a33d;
         --mark-edge: #3a3d44;
       }
       @media (prefers-color-scheme: light) {
         :root {
           color-scheme: light;
-          --base: #f7f7f5; --elevated: #efefec; --hairline: #ebebe8; --strong: #c9c9c3;
+          --base: #f7f7f5; --hairline: #ebebe8; --strong: #c9c9c3;
           --text: #17181a; --muted: #4d5157; --faint: #6b7077;
           --ink: #17181a; --ink-hover: #2c2e32; --ink-fg: #ffffff;
-          --accent: #3557e0; --track: #e6e6e2; --ok: #18794a; --err: #c9302c; --wash: rgba(0, 0, 0, 0.05);
+          --accent: #3557e0; --track: #e6e6e2; --ok: #18794a; --warn: #a8600c;
           --mark-edge: #0f1012;
         }
       }
       * { box-sizing: border-box; }
-      body { margin: 0; width: 340px; background: var(--base); color: var(--text);
+      body { margin: 0; width: 300px; background: var(--base); color: var(--text);
         font: 13px/18px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; }
       button { font: inherit; color: inherit; }
       button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -33,38 +33,39 @@
       .micro { font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
       .minor { font-size: 12px; line-height: 16px; color: var(--faint); }
 
-      header { display: flex; align-items: center; gap: 10px; padding: 16px 16px 14px; }
+      header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; }
       /* A marca é o ícone do YTA: preta com a seta branca (no escuro, com contorno). */
-      .mark { width: 22px; height: 22px; border-radius: 6px; background: #0f1012; color: #ffffff;
+      .mark { width: 20px; height: 20px; flex-shrink: 0; border-radius: 5px; background: #0f1012; color: #ffffff;
         box-shadow: inset 0 0 0 1px var(--mark-edge); display: flex; align-items: center; justify-content: center; }
-      .brand { flex: 1; font-weight: 600; letter-spacing: 0.01em; }
-      .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: var(--muted); }
-      .dot { width: 6px; height: 6px; border-radius: 3px; background: var(--faint); }
+      .brand { font-weight: 600; letter-spacing: 0.01em; }
+      .status { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 6px; margin-left: 4px;
+        font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; }
+      .dot { width: 6px; height: 6px; flex-shrink: 0; border-radius: 3px; background: var(--faint); }
       .on .dot { background: var(--ok); }
+      .closed .dot { background: var(--warn); }
 
-      section { display: flex; flex-direction: column; padding: 12px 16px; border-top: 1px solid var(--hairline); }
-      .head { height: 24px; display: flex; align-items: center; }
+      section { display: flex; flex-direction: column; padding: 10px 14px; border-top: 1px solid var(--hairline); }
+      .head { height: 20px; display: flex; align-items: center; }
       .head .micro { flex: 1; }
-      .items { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
-      .item { display: flex; flex-direction: column; gap: 4px; }
-      .line { display: flex; align-items: baseline; gap: 12px; }
+      .items { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+      .item { display: flex; flex-direction: column; gap: 3px; }
+      .line { display: flex; align-items: baseline; gap: 10px; }
       .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .pct { font-weight: 500; font-variant-numeric: tabular-nums; }
       .pct.rest { color: var(--faint); }
       .bar { height: 2px; border-radius: 1px; background: var(--track); overflow: hidden; }
       .bar span { display: block; height: 100%; background: var(--accent); transform-origin: left; }
       .bar.rest span { background: var(--faint); }
-      .empty { margin: 4px 0 0; }
+      .empty { margin: 2px 0 0; }
 
-      .row { display: flex; align-items: center; gap: 12px; min-height: 36px; }
-      .row.tall { min-height: 48px; }
-      .row .label { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-      .switch { appearance: none; position: relative; flex-shrink: 0; width: 34px; height: 20px; margin: 0; padding: 0;
-        border-radius: 10px; border: 1px solid var(--strong); background: transparent; cursor: pointer; }
-      .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 7px;
+      .row { display: flex; align-items: center; gap: 10px; min-height: 30px; }
+      .row .label { flex: 1; min-width: 0; }
+      .switch { appearance: none; position: relative; flex-shrink: 0; width: 30px; height: 18px; margin: 0; padding: 0;
+        border-radius: 9px; border: 1px solid var(--strong); background: transparent; cursor: pointer; }
+      .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 6px;
         background: var(--muted); transition: transform 150ms ease; }
       .switch[aria-checked='true'] { border-color: var(--ink); background: var(--ink); }
-      .switch[aria-checked='true']::after { transform: translateX(14px); background: var(--ink-fg); }
+      .switch[aria-checked='true']::after { transform: translateX(12px); background: var(--ink-fg); }
       .switch:disabled { opacity: 0.5; cursor: default; }
       @media (prefers-reduced-motion: reduce) { .switch::after { transition: none; } }
       .link { all: unset; color: var(--text); font-weight: 500; cursor: pointer; border-radius: 4px; }
@@ -72,8 +73,13 @@
       .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       #hidden-sites { text-align: right; }
 
-      footer { padding: 8px 16px 16px; }
-      .primary { width: 100%; height: 36px; border: 0; border-radius: 8px; background: var(--ink); color: var(--ink-fg);
+      /* Chave geral desligada: só o aviso do que está parado (e o botão de abrir o YTA). */
+      .off-note { display: none; margin: 0; }
+      body.off main { display: none; }
+      body.off .off-note { display: block; }
+
+      footer { padding: 2px 14px 12px; }
+      .primary { width: 100%; height: 32px; border: 0; border-radius: 8px; background: var(--ink); color: var(--ink-fg);
         font-weight: 600; cursor: pointer; }
       .primary:hover { background: var(--ink-hover); }
     </style>
@@ -81,41 +87,46 @@
   <body>
     <header>
       <span class="mark" aria-hidden="true">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11" /><path d="m7 10 5 5 5-5" /><path d="M6 20h12" /></svg>
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11" /><path d="m7 10 5 5 5-5" /><path d="M6 20h12" /></svg>
       </span>
       <span class="brand">YTA</span>
       <span class="status" id="status" role="status"><span class="dot"></span><span id="status-text">Procurando o YTA…</span></span>
+      <button type="button" class="switch" role="switch" id="enabled" aria-checked="true" aria-label="Extensão ligada"></button>
     </header>
 
-    <section aria-labelledby="agora">
-      <div class="head">
-        <span class="micro" id="agora">Agora</span>
-        <span class="minor num" id="speed"></span>
-      </div>
-      <div class="items" id="items" hidden></div>
-      <p class="minor empty" id="empty">Passe o mouse sobre um vídeo e use o botão Baixar. Clique direito num link também funciona.</p>
-    </section>
+    <section class="off-note minor" id="off-note">Desligada: sem botão nos vídeos, sem captura de downloads e sem clique direito.</section>
 
-    <section aria-labelledby="navegador">
-      <div class="head"><span class="micro" id="navegador">Downloads do navegador</span></div>
-      <div class="row tall">
-        <span class="label"><span id="l-capture">Acelerar downloads</span><span class="minor">1 MB ou mais, em até 8 conexões</span></span>
-        <button type="button" class="switch" role="switch" aria-checked="false" aria-labelledby="l-capture" data-key="capture" disabled></button>
-      </div>
-      <div class="row">
-        <span class="label" id="l-ask">Perguntar onde salvar</span>
-        <button type="button" class="switch" role="switch" aria-checked="false" aria-labelledby="l-ask" data-key="askSave" disabled></button>
-      </div>
-      <div class="row">
-        <span class="label" id="l-progress">Mostrar andamento</span>
-        <button type="button" class="switch" role="switch" aria-checked="false" aria-labelledby="l-progress" data-key="showProgress" disabled></button>
-      </div>
-      <p class="minor" id="closed-hint" hidden>Abra o YTA para mudar estas opções.</p>
-      <div class="row">
-        <span class="label">Sites ocultos</span>
-        <span class="minor" id="hidden-sites">Nenhum</span>
-      </div>
-    </section>
+    <main>
+      <section aria-labelledby="agora">
+        <div class="head">
+          <span class="micro" id="agora">Agora</span>
+          <span class="minor num" id="speed"></span>
+        </div>
+        <div class="items" id="items" hidden></div>
+        <p class="minor empty" id="empty">Nada baixando agora.</p>
+      </section>
+
+      <section aria-labelledby="navegador">
+        <div class="head"><span class="micro" id="navegador">Downloads do navegador</span></div>
+        <div class="row">
+          <span class="label" id="l-capture">Acelerar downloads</span>
+          <button type="button" class="switch" role="switch" aria-checked="false" aria-labelledby="l-capture" data-key="capture" disabled></button>
+        </div>
+        <div class="row">
+          <span class="label" id="l-ask">Perguntar onde salvar</span>
+          <button type="button" class="switch" role="switch" aria-checked="false" aria-labelledby="l-ask" data-key="askSave" disabled></button>
+        </div>
+        <div class="row">
+          <span class="label" id="l-progress">Mostrar andamento</span>
+          <button type="button" class="switch" role="switch" aria-checked="false" aria-labelledby="l-progress" data-key="showProgress" disabled></button>
+        </div>
+        <p class="minor" id="closed-hint" hidden>Abra o YTA para mudar estas opções.</p>
+        <div class="row">
+          <span class="label">Sites ocultos</span>
+          <span class="minor" id="hidden-sites">Nenhum</span>
+        </div>
+      </section>
+    </main>
 
     <footer>
       <button type="button" class="primary" id="open">Abrir o YTA</button>

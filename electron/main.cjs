@@ -1110,18 +1110,43 @@ function loadHistory() {
   if (history) return history;
   try {
     history = JSON.parse(fs.readFileSync(historyFile, 'utf8'));
-    if (!Array.isArray(history)) history = [];
-  } catch {
+    if (!Array.isArray(history)) throw new Error('o histórico não é uma lista');
+  } catch (err) {
     history = [];
+    // Arquivo que existe mas não abre: guarda uma cópia antes que a próxima gravação o substitua.
+    if (err.code !== 'ENOENT') fs.copyFile(historyFile, `${historyFile}.ilegivel-${Date.now()}`, () => {});
   }
   return history;
 }
+
+/**
+ * Grava JSON sem risco de deixar o arquivo pela metade: escreve num temporário e troca de uma vez
+ * (rename). Um app fechado à força no meio da gravação deixava o histórico truncado, e a leitura
+ * seguinte o tratava como vazio. As gravações de cada arquivo vão em fila, uma por vez.
+ */
+const writeChains = new Map();
+function writeJsonAtomic(file, data) {
+  const run = async () => {
+    const tmp = `${file}.tmp`;
+    await fs.promises.writeFile(tmp, JSON.stringify(data));
+    await fs.promises.rename(tmp, file);
+  };
+  const next = (writeChains.get(file) || Promise.resolve()).then(run, run).catch((err) => console.warn('[gravação]', file, err.message));
+  writeChains.set(file, next);
+  return next;
+}
+function writeJsonAtomicSync(file, data) {
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data));
+  fs.renameSync(tmp, file);
+}
+
 /** Gravação agrupada e fora da thread principal (vários itens terminam juntos). */
 function saveHistory() {
   clearTimeout(historyTimer);
   historyTimer = setTimeout(() => {
     historyTimer = null;
-    fs.promises.writeFile(historyFile, JSON.stringify(history)).catch(() => {});
+    writeJsonAtomic(historyFile, history);
   }, 500);
 }
 function addHistory(entry) {
@@ -1170,9 +1195,9 @@ function saveQueue(list) {
   if (queueTimer) return;
   queueTimer = setTimeout(() => {
     queueTimer = null;
-    const data = JSON.stringify(queuePending);
+    const data = queuePending;
     queuePending = null;
-    fs.promises.writeFile(queueFile, data).catch(() => {});
+    writeJsonAtomic(queueFile, data);
   }, 500);
 }
 function flushQueue() {
@@ -1180,7 +1205,7 @@ function flushQueue() {
   clearTimeout(queueTimer);
   queueTimer = null;
   try {
-    fs.writeFileSync(queueFile, JSON.stringify(queuePending));
+    writeJsonAtomicSync(queueFile, queuePending);
   } catch {}
   queuePending = null;
 }

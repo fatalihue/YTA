@@ -47,8 +47,8 @@ function shapeAt(x, y, { glyph, stroke }) {
   return onArrow ? FG : BG;
 }
 
-/** RGBA do tamanho pedido (8×8 amostras por pixel). */
-function render(size) {
+/** RGBA do tamanho pedido (8×8 amostras por pixel); dim < 1 apaga (extensão desligada). */
+function render(size, dim = 1) {
   const ss = 8;
   const st = style(size);
   const px = Buffer.alloc(size * size * 4);
@@ -65,7 +65,7 @@ function render(size) {
       px[i] = a ? Math.round(r / a) : 0;
       px[i + 1] = a ? Math.round(g / a) : 0;
       px[i + 2] = a ? Math.round(b / a) : 0;
-      px[i + 3] = Math.round((a / (ss * ss)) * 255);
+      px[i + 3] = Math.round((a / (ss * ss)) * 255 * dim);
     }
   }
   return px;
@@ -164,6 +164,9 @@ const files = {
   'extension/icons/32.png': png(32, render(32)),
   'extension/icons/48.png': png(48, render(48)),
   'extension/icons/128.png': png(128, render(128)),
+  // Extensão desligada pela chave geral do popup: o mesmo ícone, apagado.
+  'extension/icons/off-16.png': png(16, render(16, 0.4)),
+  'extension/icons/off-32.png': png(32, render(32, 0.4)),
 };
 for (const [file, data] of Object.entries(files)) {
   mkdirSync(dirname(file), { recursive: true });

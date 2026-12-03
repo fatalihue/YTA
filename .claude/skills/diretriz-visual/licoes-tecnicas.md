@@ -172,3 +172,11 @@ foco, tipografia ou fazer codemod.
     comparar com o antigo: codificadores do app (aac, libopus, libmp3lame, libx264, nvenc/qsv/amf),
     decodificadores (o essentials decodifica AV1 por libaom, sem libdav1d) e o teste das conversões
     pelo caminho do app (run-job), incluindo um vídeo real do YouTube (junta vídeo e áudio).
+46. **Gravação de JSON que não pode se perder:** `writeFile` direto deixa o arquivo truncado se o
+    app for encerrado no meio, e uma leitura que trata "não abriu" como lista vazia zera tudo na
+    gravação seguinte. Histórico e fila agora gravam num `.tmp` e trocam com `rename`, em fila (uma
+    gravação por vez); arquivo ilegível vira uma cópia `.ilegivel-<data>` antes de ser substituído.
+47. **Aba de fundo também pausa o `requestAnimationFrame`:** no teste, abrir o popup como aba deixa
+    a página do vídeo atrás, e a pílula (desenhada num rAF) não aparece — o teste dá "desligada"
+    como certo por acaso. Trazer a aba do vídeo para frente (`Page.bringToFront`) antes de cada
+    checagem de hover.

@@ -58,9 +58,11 @@ reels, posts, stories) —, como o do IDM:
   download, clicar nela abre o YTA);
 - clique direito em um link: "Baixar com o YTA".
 
-**Popup** (ícone da extensão): se o YTA está conectado, o que está baixando agora (velocidade e tempo
-restante), as chaves dos downloads do navegador (as mesmas dos Ajustes e da bandeja), os sites em que
-a pílula foi escondida e **Abrir o YTA**. Com o navegador aberto, a extensão avisa o YTA a cada minuto
+**Popup** (ícone da extensão): no topo, a **chave geral** liga e desliga tudo o que a extensão faz —
+desligada, não há botão nos vídeos, captura de downloads nem clique direito, e o ícone fica apagado.
+Ligada: o que está baixando agora (velocidade e tempo restante), as chaves dos downloads do navegador
+(as mesmas dos Ajustes e da bandeja), os sites em que a pílula foi escondida e **Abrir o YTA**. Com o
+**YTA fechado, um ponto laranja no ícone** avisa ("YTA · o app está fechado" ao passar o mouse). Com o navegador aberto, a extensão avisa o YTA a cada minuto
 (é o "Extensão do Chrome conectada" dos Ajustes e da tela inicial).
 
 O download acontece no YTA (mesma fila, pasta e formatos); a extensão só envia o pedido. Com o YTA

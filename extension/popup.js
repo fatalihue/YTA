@@ -1,5 +1,6 @@
-// Popup da extensão (2.0): o que está baixando agora, as chaves dos downloads do navegador (moram no
-// YTA — Ajustes, bandeja e este popup mostram as mesmas) e os sites em que o botão foi escondido.
+// Popup da extensão: a chave geral (liga/desliga tudo o que a extensão faz), o que está baixando
+// agora, as chaves dos downloads do navegador (moram no YTA — Ajustes, bandeja e este popup mostram as
+// mesmas) e os sites em que o botão foi escondido.
 const $ = (id) => document.getElementById(id);
 const ask = (msg) => chrome.runtime.sendMessage(msg).catch(() => null);
 
@@ -22,13 +23,33 @@ function site(url) {
 }
 const shortUrl = (u) => String(u || '').replace(/^https?:\/\/(www\.)?/, '');
 
+/* ---------- Chave geral: desligada, a extensão não faz nada (botão, captura, clique direito) ---------- */
+let enabled = true;
+const master = $('enabled');
+function showEnabled(on) {
+  enabled = on;
+  master.setAttribute('aria-checked', String(on));
+  document.body.classList.toggle('off', !on);
+  paintStatus();
+}
+chrome.storage.sync.get('enabled').then(({ enabled: e }) => showEnabled(e !== false));
+master.addEventListener('click', async () => {
+  showEnabled(!enabled);
+  await chrome.storage.sync.set({ enabled });
+  if (enabled) tick();
+});
+
 /* ---------- Conectado / fechado ---------- */
 let online = null;
+function paintStatus() {
+  const state = !enabled ? 'off' : online === null ? 'wait' : online ? 'on' : 'closed';
+  $('status').className = `status ${state}`;
+  $('status-text').textContent = { off: 'Desligada', wait: 'Procurando o YTA…', on: 'Conectado', closed: 'YTA fechado' }[state];
+}
 function setStatus(ok) {
   if (ok === online) return;
   online = ok;
-  $('status').className = `status${ok ? ' on' : ''}`;
-  $('status-text').textContent = ok ? 'Conectado' : 'YTA fechado';
+  paintStatus();
   loadSettings();
 }
 
@@ -58,9 +79,7 @@ function renderItems(list) {
   const has = list.length > 0;
   $('items').hidden = !has;
   $('empty').hidden = has;
-  $('empty').textContent = online
-    ? 'Nada baixando. Passe o mouse sobre um vídeo e use o botão Baixar; clique direito num link também funciona.'
-    : 'O YTA está fechado. Abra o app para baixar e ver o andamento aqui.';
+  $('empty').textContent = online ? 'Nada baixando agora.' : 'O YTA está fechado.';
   const speed = list.reduce((sum, it) => sum + (it.phase === 'download' && it.speed > 0 ? it.speed : 0), 0);
   $('speed').textContent = speed > 0 ? `${bytes(speed)}/s` : '';
   $('items').replaceChildren(
@@ -101,7 +120,8 @@ function renderItems(list) {
 }
 
 /* ---------- Downloads do navegador (chaves do YTA) ---------- */
-const switches = [...document.querySelectorAll('.switch')];
+// Só as chaves do app (data-key); a chave geral do cabeçalho é da extensão.
+const switches = [...document.querySelectorAll('.switch[data-key]')];
 function renderSettings(s) {
   const ok = Boolean(s) && typeof s.capture === 'boolean';
   for (const sw of switches) {
@@ -148,8 +168,9 @@ $('open').addEventListener('click', async () => {
   window.close();
 });
 
-/* Enquanto o popup está aberto, o andamento atualiza a cada segundo. */
+/* Enquanto o popup está aberto, o andamento atualiza a cada segundo (desligada, nem consulta). */
 async function tick() {
+  if (!enabled) return;
   const r = await ask({ type: 'items' });
   setStatus(Boolean(r));
   renderItems(r?.items || []);

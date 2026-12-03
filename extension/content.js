@@ -20,11 +20,21 @@
     }
   })();
   let blocked = false;
-  chrome.storage.sync.get('hiddenSites').then(({ hiddenSites }) => {
+  let enabled = true; // chave geral do popup: desligada, o botão não aparece em lugar nenhum
+  chrome.storage.sync.get(['hiddenSites', 'enabled']).then(({ hiddenSites, enabled: e }) => {
     blocked = (hiddenSites || []).includes(topHost);
+    enabled = e !== false;
   });
   chrome.storage.onChanged.addListener((changes) => {
     if (changes.hiddenSites) blocked = (changes.hiddenSites.newValue || []).includes(topHost);
+    if (changes.enabled) {
+      enabled = changes.enabled.newValue !== false;
+      if (!enabled) {
+        closeMenu();
+        video = null;
+        host.style.display = 'none';
+      }
+    }
   });
 
   const MIN_W = 200;
@@ -244,7 +254,7 @@
     'pointermove',
     (e) => {
       // Só o mouse de verdade: uma página não pode mover o botão nem baixar sem o usuário.
-      if (!e.isTrusted || (!videos.length && !video && !isYouTube)) return;
+      if (!enabled || !e.isTrusted || (!videos.length && !video && !isYouTube)) return;
       pointer = { x: e.clientX, y: e.clientY };
       if (ticking) return;
       ticking = true;
