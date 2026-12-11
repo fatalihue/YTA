@@ -180,3 +180,9 @@ foco, tipografia ou fazer codemod.
     a página do vídeo atrás, e a pílula (desenhada num rAF) não aparece — o teste dá "desligada"
     como certo por acaso. Trazer a aba do vídeo para frente (`Page.bringToFront`) antes de cada
     checagem de hover.
+48. **Janela de teste na tela do usuário:** o Edge de teste aberto na frente rouba o foco (com
+    `Page.bringToFront`) e o mouse de verdade passa por cima dela — o rastro mostrou movimentos que o
+    teste não fez, e a pílula sumia ou aparecia fora de hora. Abrir o Edge de teste fora da tela
+    (`--window-position=-2600,0`), sem trazer para frente quando há uma aba só; para entender uma
+    falha intermitente, gravar o rastro num atributo do elemento (`host.dataset.dbg`), que a página
+    lê, em vez de confiar no console do script da extensão.

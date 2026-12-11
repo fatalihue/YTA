@@ -110,6 +110,7 @@
     alert: svg('<circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/>', 16),
     stop: svg('<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>', 16),
     tick: svg('<path d="M20 6 9 17l-5-5"/>', 14),
+    close: svg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 12),
   };
   /** Anel de andamento (16 px): trilho + arco do %; sem %, gira um pedaço. */
   const ring = (pct) =>
@@ -142,7 +143,10 @@
       .vr { width: 1px; height: 18px; background: var(--strong); flex-shrink: 0; }
       .arrow { width: 34px; height: 30px; justify-content: center; color: var(--muted); }
       .arrow[aria-expanded="true"] { background: var(--open); color: var(--text); }
-      .pill.busy .vr, .pill.busy .arrow { display: none; }
+      .pill.busy .vr-arrow, .pill.busy .arrow { display: none; }
+      /* Fechar (esconde neste vídeo) num clique: discreto até o mouse chegar nele. */
+      .x { width: 26px; height: 30px; justify-content: center; color: var(--faint); }
+      .x:hover { color: var(--text); background: var(--elevated); }
       .num { font-variant-numeric: tabular-nums; }
       .muted { color: var(--muted); font-weight: 400; }
       .ok { color: var(--ok); } .err { color: var(--err); }
@@ -176,8 +180,10 @@
     </style>
     <div class="pill">
       <button class="main"><span class="lead"></span><span class="text"></span></button>
-      <span class="vr"></span>
+      <span class="vr vr-arrow"></span>
       <button class="arrow" aria-label="Escolher formato" aria-haspopup="menu" aria-expanded="false"></button>
+      <span class="vr"></span>
+      <button class="x" aria-label="Esconder neste vídeo"></button>
     </div>
     <div class="menu" role="menu" aria-label="Formato" hidden></div>`;
   document.documentElement.appendChild(host);
@@ -188,8 +194,17 @@
   const leadEl = $('.lead');
   const textEl = $('.text');
   const arrowBtn = $('.arrow');
+  const closeBtn = $('.x');
   const menu = $('.menu');
   arrowBtn.innerHTML = ICON.down;
+  closeBtn.innerHTML = ICON.close;
+  // Um clique e a pílula some neste vídeo (volta ao recarregar a página); só clique de verdade.
+  closeBtn.addEventListener('click', (e) => {
+    if (!e.isTrusted) return;
+    if (video) hidden.add(video);
+    closeMenu();
+    host.style.display = 'none';
+  });
 
   let choice = { format: 'm4a', maxHeight: null, compat: false };
   chrome.storage.sync.get('choice').then(({ choice: c }) => {
@@ -536,12 +551,8 @@
     row.append(sw);
     menu.append(el('div', 'sep'), row, el('div', 'sep'));
 
+    // "Esconder neste vídeo" é o × da pílula; aqui fica só o do site todo.
     menu.append(
-      item('hide', 'Esconder neste vídeo', '', null, () => {
-        if (video) hidden.add(video);
-        closeMenu();
-        host.style.display = 'none';
-      }, 'soft'),
       item('site', `Não mostrar em ${topHost.replace(/^www\./, '')}`, '', null, async () => {
         const { hiddenSites = [] } = await chrome.storage.sync.get('hiddenSites');
         await chrome.storage.sync.set({ hiddenSites: [...new Set([...hiddenSites, topHost])] });

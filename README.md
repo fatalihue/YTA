@@ -52,8 +52,9 @@ reels, posts, stories) —, como o do IDM:
 
 - **clique na pílula**: baixa com a última escolha (ex.: "Baixar M4A");
 - **setinha**: menu com áudio (M4A, Opus, MP3), vídeo (Melhor ou as resoluções daquele vídeo, com o
-  tamanho), a chave "Compatível com WhatsApp", **Esconder neste vídeo** e **Não mostrar em …** (o
-  site todo; desfaz pelo popup);
+  tamanho), a chave "Compatível com WhatsApp" e **Não mostrar em …** (o site todo; desfaz pelo popup);
+- **×** no fim da pílula, discreto: um clique e ela some naquele vídeo (volta ao recarregar a página;
+  os outros vídeos continuam com a pílula);
 - a própria pílula mostra o andamento: na fila → anel com o % → **Salvo · Abrir pasta** (durante o
   download, clicar nela abre o YTA);
 - clique direito em um link: "Baixar com o YTA".
