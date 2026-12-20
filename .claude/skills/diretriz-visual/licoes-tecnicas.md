@@ -192,3 +192,26 @@ foco, tipografia ou fazer codemod.
     real por `\\localhost\C$\Users\<usuário>\AppData\…`.
 50. **Testes no repositório:** `npm test` (`scripts/test.mjs`). Em pasta temporária eles sumiram duas
     vezes com a limpeza do sistema.
+51. **A unidade do Tailwind vale 3,25 px no YTA (dez/2026):** o `html` tem `font-size: 13px` (a rampa) e
+    o Tailwind 4 mede espaço em `rem` (`--spacing: .25rem`). Então `h-8` = 26 px, `min-h-11` = 36 px e o
+    antigo painel `w-98`, anotado como 392 px, tinha 318. É assim desde a 1.0, e todas as telas foram
+    aprovadas nessa escala. Conta de layout em px usa 3,25, e medir na captura tira a dúvida. Passar
+    para 4 px aumentaria tudo 23 %: decisão do dono, com maquete.
+52. **Linha inteira clicável sem `div onClick`:** a linha dos Ajustes é o `<label htmlFor>` do controle
+    (chave ou botão). O clique em qualquer parte vai para o controle; o clique NO controle não aciona
+    duas vezes; controle desativado não reage. O controle continua sendo a parada de Tab, e o anel
+    fica nele, longe da borda do cartão, onde o `overflow-hidden` não o corta. Testar com clique de
+    mouse de verdade (CDP `Input.dispatchMouseEvent`) no título e na chave.
+53. **`e.composedPath()` só vale durante o evento:** guardado para um `requestAnimationFrame` (ou
+    depois de um `await`), volta `[]`. A pílula da extensão perguntava "o mouse está sobre o botão?"
+    no quadro seguinte e a resposta era sempre não: com o menu aberto por cima de OUTRO vídeo (grade
+    do YouTube), descer o mouse pelo menu o fechava. Sobre a própria interface:
+    `document.elementsFromPoint(x, y).includes(host)` (o que está na sombra aparece como o host).
+54. **Popup da extensão no teste:** numa janela fora da tela, os timers dele atrasam mesmo com as
+    flags contra throttling, e a captura saiu com um item "Na fila" que já tinha terminado (o app
+    estava certo). Antes de medir ou capturar, chamar `tick()` pela CDP. Para ver estados (baixando,
+    YTA fechado) sem o fluxo inteiro: `popup.html` num Edge sem tela com um `chrome.*` falso
+    injetado por `Page.addScriptToEvaluateOnNewDocument`.
+55. **`all: unset` anula o `hidden`:** o `[hidden] { display: none }` do navegador perde para
+    qualquer `display` do autor, e `all: unset` define um. Folha própria (popup, Shadow DOM) leva
+    `[hidden] { display: none !important; }`.

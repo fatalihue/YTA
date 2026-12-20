@@ -39,9 +39,10 @@ O feed é o `latest.yml` da release mais recente, lido pelo endereço fixo
   site, formato, tamanho e pasta: o mouse em cima mostra **Mostrar na pasta** e o menu (Abrir,
   Baixar de novo, Copiar link, Tirar da lista); duplo clique abre. A lupa busca nos baixados e o "…"
   limpa as falhas ou o histórico. Falhas ficam na lista com o motivo e **Tentar de novo**.
-- **Ajustes** (ícone na barra de título): pastas de áudio, vídeo e arquivos; qualidade do MP3;
-  conversão para H.264; contas (YouTube, Instagram); a extensão e as chaves dos downloads do
-  navegador; iniciar com o Windows; versão.
+- **Ajustes** (ícone na barra de título ou Ctrl+,): uma página com Pastas (áudio, vídeo, arquivos),
+  Formato (qualidade do MP3, vídeo compatível com WhatsApp), Contas (YouTube, Instagram), Navegador
+  (a extensão e as chaves dos downloads do navegador) e Sistema (iniciar com o Windows, versão).
+  Clicar em qualquer parte de uma linha aciona a chave dela; Esc volta.
 - **Tema:** segue o claro/escuro do Windows, inclusive a barra de título e as janelas de download.
 
 ## Extensão do navegador
@@ -64,7 +65,8 @@ desligada, não há botão nos vídeos, captura de downloads nem clique direito,
 Ligada: o que está baixando agora (velocidade e tempo restante), as chaves dos downloads do navegador
 (as mesmas dos Ajustes e da bandeja), os sites em que a pílula foi escondida e **Abrir o YTA**. Com o
 **YTA fechado, um ponto laranja no ícone** avisa ("YTA · o app está fechado" ao passar o mouse). Com o navegador aberto, a extensão avisa o YTA a cada minuto
-(é o "Extensão do Chrome conectada" dos Ajustes e da tela inicial).
+(é o "Conectada" dos Ajustes; com o navegador fechado, eles mostram "Aguardando o navegador" e a hora
+da última conexão).
 
 O download acontece no YTA (mesma fila, pasta e formatos); a extensão só envia o pedido. Com o YTA
 fechado, ela o abre pelo `yta://` (o Chrome pergunta "Abrir o YTA?" na primeira vez — marque
@@ -107,7 +109,8 @@ arquivo de 1 GB 39 → 62 MB/s (o limite do link). Onde uma conexão já enche o
   demais só na fila). **Não mostrar esta janela** desliga para os próximos. O que se cola no próprio
   app não abre janela (a fila já mostra).
 - **Ligar/desligar as janelas:** Ajustes → Navegador, o ícone da bandeja ou o popup da extensão
-  ("Perguntar onde salvar", "Mostrar andamento") — os três mostram as mesmas chaves.
+  ("Perguntar onde salvar", "Mostrar janela de andamento") — os três mostram as mesmas chaves, com
+  os mesmos nomes. Sem "Acelerar downloads", "Perguntar onde salvar" fica travado.
 - **Destino sem perguntar:** a pasta lembrada (ou Downloads do Windows); nunca sobrescreve
   ("Nome (2).zip").
 - **Links temporários:** muitos sites (GitHub, CDNs) mandam para um link assinado que expira em ~1 h.

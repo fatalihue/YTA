@@ -6,7 +6,7 @@ import { Banner, BatchCard, ClipChip, LinkBar, PreviewCard } from './Compose.jsx
 import { DownloadList } from './DownloadList.jsx';
 import { Settings } from './Settings.jsx';
 import { UpdateDialog } from './UpdateDialog.jsx';
-import { ACTIVE, PENDING, setPlaces, siteLabel } from './labels.js';
+import { ACTIVE, PENDING, extensionStatus, setPlaces, siteLabel } from './labels.js';
 
 const api = window.yta;
 
@@ -139,6 +139,8 @@ export default function App() {
   const itemsRef = useRef([]);
   const textRef = useRef('');
   settingsRef.current = { folderAudio, folderVideo, format, bitrate, maxHeight, compat };
+  const openNow = useRef({ settings: false, update: false }); // Ajustes e tela da atualização abertos?
+  openNow.current = { settings: settingsOpen, update: updateOpen };
   itemsRef.current = items;
   textRef.current = text;
 
@@ -570,7 +572,8 @@ export default function App() {
     const onPaste = (e) => {
       const t = e.target;
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t?.isContentEditable) return;
-      if (t instanceof Element && t.closest('[role="dialog"]')) return; // Ajustes aberto: não mexe na barra escondida
+      // Ajustes ou atualização abertos: não mexe na barra escondida.
+      if (openNow.current.settings || openNow.current.update) return;
       const urls = splitLinks(e.clipboardData?.getData('text') || '');
       if (!urls.length) return;
       e.preventDefault();
@@ -728,6 +731,27 @@ export default function App() {
     [],
   );
 
+  // Ao abrir os Ajustes, o estado mais recente (a extensão "conectada" muda sozinha com o tempo).
+  useEffect(() => {
+    if (settingsOpen) refreshPrefs();
+  }, [settingsOpen]);
+  function closeSettings() {
+    setSettingsOpen(false);
+    settingsButton.current?.focus();
+  }
+  // Ctrl+, (o atalho de ajustes de quase todo app): abre e fecha. Com a atualização na tela, não.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== ',' || !e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || openNow.current.update) return;
+      e.preventDefault();
+      if (!openNow.current.settings) return setSettingsOpen(true);
+      setSettingsOpen(false);
+      settingsButton.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   async function chooseFolder(kind) {
     const start = kind === 'video' ? folderVideo : kind === 'file' ? prefs?.fileFolder : folderAudio;
     const picked = await api.pickFolder(start);
@@ -808,6 +832,7 @@ export default function App() {
   };
 
   const empty = !text.trim() && items.length === 0 && history.length === 0;
+  const ext = extensionStatus(prefs?.extension);
   const bar = (
     <LinkBar
       inputRef={inputRef}
@@ -832,6 +857,7 @@ export default function App() {
         onUpdate={() => setUpdateAsked(true)}
         settingsOpen={settingsOpen}
         onSettings={() => setSettingsOpen((v) => !v)}
+        onBack={closeSettings}
       />
 
       {empty ? (
@@ -858,8 +884,8 @@ export default function App() {
             <span>Retoma se a internet cair</span>
             <span aria-hidden>·</span>
             <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden className={`size-1.5 rounded-full ${prefs?.extension?.connected ? 'bg-success-fg' : 'bg-text-tertiary'}`} />
-              {prefs?.extension?.connected ? 'Extensão do Chrome conectada' : 'Extensão do Chrome não conectada'}
+              <span aria-hidden className={`size-1.5 rounded-full ${ext.on ? 'bg-success-fg' : 'bg-text-tertiary'}`} />
+              {ext.on ? 'Extensão do Chrome conectada' : ext.install ? 'Extensão do Chrome não instalada' : 'Extensão aguardando o navegador'}
             </span>
           </p>
         </main>
@@ -951,10 +977,8 @@ export default function App() {
 
       {settingsOpen && (
         <Settings
-          onClose={() => {
-            setSettingsOpen(false);
-            settingsButton.current?.focus();
-          }}
+          onClose={closeSettings}
+          inert={updateOpen}
           prefs={prefs}
           setPrefs={setPrefs}
           folderAudio={folderAudio}

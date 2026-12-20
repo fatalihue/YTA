@@ -192,12 +192,58 @@ async function testWindow(app, A) {
   await app.ev(`(() => { const el = document.getElementById('busca'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'nada-disso'); el.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
   check(await app.has(/Nada encontrado/, 4000), 'janela: busca filtra');
   await app.click('Fechar busca');
-  await app.click('Ajustes');
-  check(await app.has(/Pastas.*Formato.*Contas.*Navegador.*Sistema/i, 5000), 'janela: Ajustes abre');
-  await app.shot('ajustes-dark', 'dark');
-  await app.click('Fechar ajustes');
+  await testSettings(app);
   const hist = await until(() => { const h = JSON.parse(readFileSync(join(A.data, 'history.json'), 'utf8')); return h.some((e) => e.title === 'pacote-teste.zip') && h; }, 6000);
   check(hist, 'janela: histórico gravado em disco');
+}
+
+/* ---------- Ajustes: página inteira; clicar na linha aciona o controle; Ctrl+, / Esc / Voltar ---------- */
+async function testSettings(app) {
+  const open = () => app.ev(`Boolean(document.querySelector('[data-ajustes]'))`);
+  const key = async (k, code, vk, modifiers = 0) => {
+    for (const type of ['keyDown', 'keyUp']) await app.cdp('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk, modifiers });
+  };
+  const pref = (k) => app.ev(`window.yta.appPrefs().then((p) => String(p.${k}))`);
+  // Centro do título ou da chave de uma linha (clique de mouse de verdade, pelo CDP).
+  const at = (title, part) =>
+    app.ev(`(() => { const l = [...document.querySelectorAll('[data-ajustes] label')].find((x) => x.innerText.startsWith(${JSON.stringify(title)})); const el = l && l.querySelector(${JSON.stringify(part === 'chave' ? '[role=switch]' : 'span span')}); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  const click = async (p) => {
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await app.cdp('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }) });
+  };
+  /** A preferência chega em `want` e fica lá (um clique que acionasse duas vezes voltaria). */
+  const settles = async (k, want) => (await until(async () => (await pref(k)) === want, 3000)) && (await sleep(300), (await pref(k)) === want);
+
+  await app.click('Ajustes');
+  check(await app.has(/Pastas.*Formato.*Contas.*Navegador.*Sistema/i, 5000), 'ajustes: abrem pelo botão');
+  check(await app.ev(`(() => { const p = document.querySelector('[data-ajustes]'); return p.scrollHeight <= p.clientHeight; })()`), 'ajustes: cabem em 720×720 sem rolar');
+  check(await app.has(/Extensão[ |]+Conectada/, 4000), 'ajustes: extensão com o estado lido ao abrir');
+  await app.shot('ajustes-dark', 'dark');
+  await app.shot('ajustes-light', 'light');
+
+  const was = await pref('showProgress');
+  const flip = was === 'true' ? 'false' : 'true';
+  await click(await at('Mostrar janela de andamento', 'título'));
+  check(await settles('showProgress', flip), 'ajustes: clicar no título da linha liga/desliga');
+  await click(await at('Mostrar janela de andamento', 'chave'));
+  check(await settles('showProgress', was), 'ajustes: clicar na chave liga/desliga uma vez só');
+
+  await click(await at('Acelerar downloads', 'chave'));
+  const blocked = await until(async () => (await pref('capture')) === 'false' && app.ev(`[...document.querySelectorAll('[data-ajustes] label')].find((x) => x.innerText.startsWith('Perguntar onde salvar')).querySelector('[role=switch]').disabled`), 3000);
+  await click(await at('Perguntar onde salvar', 'título'));
+  check(blocked && (await settles('askSave', 'true')), 'ajustes: sem acelerar, "Perguntar onde salvar" fica travado');
+  await click(await at('Acelerar downloads', 'título'));
+  check(await settles('capture', 'true'), 'ajustes: acelerar religado');
+
+  await key(',', 'Comma', 188, 2);
+  check((await until(async () => !(await open()), 3000)) && (await app.ev(`document.activeElement?.getAttribute('aria-label') === 'Ajustes'`)), 'ajustes: Ctrl+, fecha e o foco volta ao botão');
+  await key(',', 'Comma', 188, 2);
+  check(await until(open, 3000), 'ajustes: Ctrl+, abre');
+  await key('Escape', 'Escape', 27);
+  check(await until(async () => !(await open()), 3000), 'ajustes: Esc volta para a lista');
+  await app.click('Ajustes');
+  await until(open, 3000);
+  await app.click('Voltar');
+  check(await until(async () => !(await open()), 3000), 'ajustes: Voltar fecha');
 }
 
 /* ---------- conversões pelo caminho real (run-job), até 3 ao mesmo tempo como no app ---------- */
@@ -234,6 +280,8 @@ async function testUpdater() {
   const w = await connect(9616, mainPage);
   const t = await w.has(/Nova versão do YTA.*9\.9\.9/, 60000);
   check(t && /Novidade de teste/.test(t), 'atualizador: detecta, baixa e abre a tela com as notas');
+  await w.shot('atualizacao-dark', 'dark');
+  await w.shot('atualizacao-light', 'light');
   await w.click('Depois');
   check(await until(async () => !(await w.ev(`Boolean(document.querySelector('[role=dialog]'))`)), 4000), 'atualizador: "Depois" fecha');
   await w.click('Versão 9.9.9 pronta');
@@ -258,6 +306,7 @@ async function testExtension(app, A) {
   const tab = await connect(9626, (t) => t.type === 'page' && t.url.includes('/dois.html'));
   const id = 'eehgfpphodgneiebkbdffnjneljodbke';
   check(await until(() => app.ev(`(async () => (await window.yta.appPrefs()).extension.connected)()`), 20000), 'extensão: carregou e o app a vê conectada');
+  check(JSON.parse(readFileSync(join(A.data, 'bridge.json'), 'utf8')).extensionSeenAt > 0, 'extensão: o app guarda o último contato (Ajustes: "aguardando o navegador")');
   // Popup numa janela própria (aba de fundo pausaria a página do vídeo).
   const v = await (await fetch('http://127.0.0.1:9626/json/version')).json();
   const bws = new WebSocket(v.webSocketDebuggerUrl);
@@ -287,6 +336,14 @@ async function testExtension(app, A) {
   await click(p.arrow);
   const menu = await until(() => tab.ev(`(() => { const m = document.querySelector('yta-overlay').shadowRoot.querySelector('.menu'); return !m.hidden && !/Carregando/.test(m.innerText) && m.innerText.replace(/\\n+/g, ' ') })()`), 40000);
   check(/M4A.*Opus.*MP3.*Melhor.*WhatsApp.*Não mostrar em/.test(menu || ''), 'extensão: menu completo');
+  await tab.shot('pilula-menu');
+  // "Compatível com WhatsApp": a linha inteira liga/desliga (clique no texto, longe da chave).
+  const compat = () => tab.ev(`(() => { const b = document.querySelector('yta-overlay').shadowRoot.querySelector('[data-key=compat]'); const r = b.getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2, on: b.getAttribute('aria-checked') }; })()`);
+  const c0 = await compat();
+  await click(c0);
+  const c1 = await compat();
+  await click(c1);
+  check(c0.on !== c1.on && (await compat()).on === c0.on, 'extensão: "Compatível com WhatsApp" liga e desliga clicando na linha');
   await click(p.arrow);
   await click((await shows('v1')).x);
   check(await staysHidden('v1'), 'extensão: × esconde neste vídeo');
@@ -302,14 +359,38 @@ async function testExtension(app, A) {
   await big1();
   const ask = await connect(9615, (t) => t.url.endsWith('#ask'), 25000);
   check(await ask.has(/Salvar em.*Baixar/, 8000), 'acelerador: abre "Baixar arquivo"');
+  await ask.shot('baixar-arquivo-dark', 'dark');
+  await ask.shot('baixar-arquivo-light', 'light');
   await ask.ev(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Baixar')?.click(); 1`, 1500);
   const file = join(A.downloads, 'grande.bin');
   check(await until(() => existsSync(file) && sha(readFileSync(file)) === sha(big), 40000), 'acelerador: arquivo íntegro (SHA-256)');
+  const prog = await connect(9615, (t) => t.url.endsWith('#progress'), 10000).catch(() => null);
+  check(prog && (await prog.has(/Concluído/, 15000)), 'janela de andamento: abre e termina em "Concluído"');
+  if (prog) await prog.shot('andamento-dark', 'dark'), await prog.shot('andamento-light', 'light');
 
   // popup e chave geral
   check(await pop.has(/Conectado.*Downloads do navegador/i, 8000), 'popup: conectado');
   check((await pop.ev('Math.ceil(document.body.getBoundingClientRect().height)')) <= 400, 'popup: compacto');
+  await pop.ev('tick().then(() => 1)'); // fora da tela, os timers do popup atrasam: atualiza antes de medir e capturar
+  // Na altura do conteúdo, como o navegador abre o popup.
+  const popH = await pop.ev('Math.ceil(document.body.getBoundingClientRect().height)');
+  await pop.cdp('Emulation.setDeviceMetricsOverride', { width: 300, height: popH, deviceScaleFactor: 1, mobile: false });
   await pop.shot('popup-dark', 'dark');
+  await pop.shot('popup-light', 'light');
+  // Como nos Ajustes: a linha inteira aciona a chave; sem acelerar, "Perguntar onde salvar" trava.
+  const setting = async (k) => (await (await fetch('http://127.0.0.1:47831/settings', { headers: { 'X-YTA': '1' } })).json())[k];
+  const settles = async (k, want) => Boolean(await until(async () => (await setting(k)) === want, 3000)) && (await sleep(300), (await setting(k)) === want);
+  const prow = (key, part) => pop.ev(`(() => { const sw = document.querySelector('.switch[data-key=${key}]'); const el = ${part === 'chave' ? 'sw' : "sw.closest('label').querySelector('.title')"}; const r = el.getBoundingClientRect(); return { x: r.left + Math.min(r.width / 2, 40), y: r.top + r.height / 2 }; })()`);
+  const pclick = async (p) => { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await pop.cdp('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }) }); };
+  const sp = await setting('showProgress');
+  await pclick(await prow('showProgress', 'título'));
+  const flipped = await settles('showProgress', !sp);
+  await pclick(await prow('showProgress', 'chave'));
+  check(flipped && (await settles('showProgress', sp)), 'popup: clicar na linha liga/desliga (e na chave, uma vez só)');
+  await pclick(await prow('capture', 'chave'));
+  const locked = await until(async () => (await setting('capture')) === false && pop.ev(`document.getElementById('sw-ask').disabled`), 3000);
+  await pclick(await prow('capture', 'título'));
+  check(locked && (await settles('capture', true)), 'popup: sem acelerar, "Perguntar onde salvar" trava; religado');
   await pop.ev(`document.getElementById('enabled').click(); 1`);
   check(await until(async () => (await action()) === 'YTA · desligado[]', 5000), 'chave geral: ícone apagado');
   check(await staysHidden('v2'), 'chave geral desligada: sem pílula');

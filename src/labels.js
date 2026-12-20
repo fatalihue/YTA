@@ -124,6 +124,17 @@ export function extOf(name) {
   return m ? m[1].toUpperCase() : 'ARQ';
 }
 
+/**
+ * A extensão em palavras (Ajustes e o rodapé do primeiro uso dizem o mesmo). O app só sabe que ela
+ * está viva pelo ping de cada minuto: sem ping, mas já vista antes, quase sempre é o navegador
+ * fechado — "Não conectada · Conectar…" mandava instalar de novo o que estava instalado.
+ */
+export function extensionStatus(ext) {
+  if (ext?.connected) return { on: true, text: 'Conectada' };
+  if (ext?.seenAt) return { on: false, text: 'Aguardando o navegador', since: ext.seenAt };
+  return { on: false, text: 'Não instalada', install: true };
+}
+
 /* As pastas do Windows com nome em português (a pasta "Music" aparece como "Música" no Explorer). */
 const places = new Map();
 const placeKey = (p) => String(p || '').replace(/[\\/]+$/, '').toLowerCase();

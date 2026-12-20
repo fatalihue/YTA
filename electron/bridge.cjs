@@ -30,6 +30,7 @@ let tray = null;
 let quitting = false;
 let port = null;
 let lastExtensionContact = 0;
+let extensionSeenSaved = 0; // última gravação de extensionSeenAt (no máximo uma a cada 10 min)
 let reqSeq = 0;
 const waitingReply = new Map(); // reqId → resolve
 const queuedForRenderer = []; // pedidos que chegaram antes da interface carregar
@@ -58,7 +59,17 @@ const readState = () => {
     return {};
   }
 };
-const writeState = (patch) => fs.writeFileSync(stateFile(), JSON.stringify({ ...readState(), ...patch }));
+/** Grava num .tmp e troca: encerrado no meio, o app não deixa o arquivo pela metade (lição 46). */
+function writeState(patch) {
+  const file = stateFile();
+  const json = JSON.stringify({ ...readState(), ...patch });
+  try {
+    fs.writeFileSync(`${file}.tmp`, json);
+    fs.renameSync(`${file}.tmp`, file);
+  } catch {
+    fs.writeFileSync(file, json); // troca recusada (antivírus segurando o arquivo): grava direto
+  }
+}
 
 /* Preferências das janelas do navegador: "Baixar arquivo" (perguntar onde salvar), a de andamento
  * e a pasta lembrada. Mudam pela bandeja, pelo popup da extensão e pelas próprias janelas.
@@ -170,7 +181,22 @@ function setAutostartFromApp(on) {
 }
 // A extensão pinga a cada minuto (alarme): 150 s de folga para o atraso do alarme.
 const EXTENSION_ALIVE_MS = 150_000;
-const extensionState = () => ({ connected: Date.now() - lastExtensionContact < EXTENSION_ALIVE_MS, dir: extensionDir() });
+/** seenAt: último contato (desta sessão ou guardado), para os Ajustes distinguirem "navegador
+ * fechado" de "nunca instalada" mesmo depois de o app reabrir. */
+const extensionState = () => ({
+  connected: Date.now() - lastExtensionContact < EXTENSION_ALIVE_MS,
+  seenAt: lastExtensionContact || readState().extensionSeenAt || null,
+  dir: extensionDir(),
+});
+function rememberExtension() {
+  if (lastExtensionContact - extensionSeenSaved < 10 * 60_000) return;
+  extensionSeenSaved = lastExtensionContact;
+  try {
+    writeState({ extensionSeenAt: lastExtensionContact });
+  } catch (err) {
+    log('[bridge] extensionSeenAt:', err.message);
+  }
+}
 
 function trayMenu() {
   return Menu.buildFromTemplate([
@@ -187,6 +213,7 @@ function trayMenu() {
       label: 'Perguntar onde salvar downloads',
       type: 'checkbox',
       checked: downloadPrefs().askSave,
+      enabled: downloadPrefs().capture, // é a janela dos downloads acelerados
       click: (item) => setDownloadPrefs({ askSave: item.checked }),
     },
     {
@@ -308,6 +335,7 @@ function startServer() {
     if (req.method === 'OPTIONS') return deny(res, 403); // sem preflight: páginas não chegam aqui
     if (req.headers['x-yta'] !== '1') return deny(res, 403);
     lastExtensionContact = Date.now();
+    rememberExtension();
     const url = new URL(req.url, 'http://127.0.0.1');
     try {
       if (req.method === 'GET' && url.pathname === '/ping') {

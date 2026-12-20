@@ -164,19 +164,15 @@
       .menu .hint { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
       .menu .tick { width: 14px; display: inline-flex; color: var(--text); }
       .menu .soft { color: var(--muted); }
-      .label { flex-shrink: 0; padding: 8px 10px 4px; font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: .06em;
-        text-transform: uppercase; color: var(--faint); }
+      .label { flex-shrink: 0; padding: 8px 10px 4px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--faint); }
       .note { flex-shrink: 0; padding: 6px 10px; font-size: 12px; line-height: 16px; color: var(--faint); }
       .sep { height: 1px; margin: 6px 4px; background: #26282c; flex-shrink: 0; }
-      .row { flex-shrink: 0; height: 36px; padding: 0 10px; display: flex; align-items: center; gap: 8px; }
-      .row span { flex: 1; }
-      .switch { width: 30px; height: 18px; flex-shrink: 0; border-radius: 9px; border: 1px solid #4a4e55;
-        position: relative; padding: 0; }
+      /* Chave desenhada dentro do item de marcar (quem liga/desliga é a linha toda). */
+      .switch { width: 30px; height: 18px; flex-shrink: 0; border-radius: 9px; border: 1px solid #4a4e55; position: relative; }
       .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px;
         border-radius: 6px; background: var(--muted); }
-      .switch[aria-checked="true"] { background: var(--ink); border-color: var(--ink); }
-      .switch[aria-checked="true"]::after { left: 14px; background: var(--ink-fg); }
-      .switch:focus-visible { outline-offset: 2px; }
+      [aria-checked="true"] > .switch { background: var(--ink); border-color: var(--ink); }
+      [aria-checked="true"] > .switch::after { left: 14px; background: var(--ink-fg); }
     </style>
     <div class="pill">
       <button class="main"><span class="lead"></span><span class="text"></span></button>
@@ -275,8 +271,11 @@
       ticking = true;
       requestAnimationFrame(() => {
         ticking = false;
-        if (e.composedPath().includes(host)) return; // sobre o próprio botão
         const hits = document.elementsFromPoint(pointer.x, pointer.y);
+        // Sobre o próprio botão ou o menu (o que está na sombra aparece como o host). Não dá para
+        // perguntar ao evento: aqui, depois dele, e.composedPath() já volta vazio — o menu aberto por
+        // cima de outro vídeo (grade do YouTube) fechava quando o mouse descia por ele.
+        if (hits.includes(host)) return;
         const v = targetAt(hits);
         if (!v || hidden.has(v) || blocked) {
           if (!menuOpen()) {
@@ -534,22 +533,20 @@
         menu.append(item(`h${h}`, exact ? `${h}p` : `Até ${h}p`, size ? `~${size}` : '', isVideo && choice.maxHeight === h, () => pick({ ...choice, format: 'video', maxHeight: h })));
       }
 
-    const row = el('div', 'row');
-    row.append(el('span', '', 'Compatível com WhatsApp'));
-    const sw = el('button', 'switch');
-    sw.dataset.key = 'compat';
-    sw.setAttribute('role', 'switch');
-    sw.setAttribute('aria-label', 'Compatível com WhatsApp (vídeo em H.264)');
-    sw.setAttribute('aria-checked', String(Boolean(choice.compat)));
-    sw.addEventListener('click', (e) => {
+    // Item de marcar: clicar em qualquer parte da linha liga/desliga (como nos Ajustes); o menu fica aberto.
+    const compat = el('button', 'item');
+    compat.dataset.key = 'compat';
+    compat.setAttribute('role', 'menuitemcheckbox');
+    compat.setAttribute('aria-checked', String(Boolean(choice.compat)));
+    compat.innerHTML = '<span class="name">Compatível com WhatsApp</span><span class="switch" aria-hidden="true"></span>';
+    compat.addEventListener('click', (e) => {
       if (!e.isTrusted) return;
       choice = { ...choice, compat: !choice.compat };
       chrome.storage.sync.set({ choice });
-      sw.setAttribute('aria-checked', String(choice.compat));
+      compat.setAttribute('aria-checked', String(choice.compat));
       render();
     });
-    row.append(sw);
-    menu.append(el('div', 'sep'), row, el('div', 'sep'));
+    menu.append(el('div', 'sep'), compat, el('div', 'sep'));
 
     // "Esconder neste vídeo" é o × da pílula; aqui fica só o do site todo.
     menu.append(

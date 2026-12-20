@@ -79,7 +79,7 @@ export function UpdateDialog({ update, busy, onClose }) {
 
         {lines.length > 0 && (
           <div className="flex flex-col gap-2">
-            <h3 className="label-micro text-text-tertiary">O que mudou</h3>
+            <h3 className="font-semibold">O que mudou</h3>
             <ul className="flex max-h-48 flex-col gap-1.5 overflow-y-auto">
               {lines.map((line, i) => (
                 <li key={i} className="flex gap-2.5">

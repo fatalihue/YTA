@@ -1,6 +1,7 @@
 // Popup da extensão: a chave geral (liga/desliga tudo o que a extensão faz), o que está baixando
 // agora, as chaves dos downloads do navegador (moram no YTA — Ajustes, bandeja e este popup mostram as
-// mesmas) e os sites em que o botão foi escondido.
+// mesmas, com os mesmos nomes) e os sites em que o botão foi escondido. Como nos Ajustes do app: cada
+// seção num cartão, e clicar em qualquer parte de uma linha aciona a chave dela (<label for>).
 const $ = (id) => document.getElementById(id);
 const ask = (msg) => chrome.runtime.sendMessage(msg).catch(() => null);
 
@@ -76,19 +77,22 @@ function meta(it) {
 }
 
 function renderItems(list) {
-  const has = list.length > 0;
-  $('items').hidden = !has;
-  $('empty').hidden = has;
-  $('empty').textContent = online ? 'Nada baixando agora.' : 'O YTA está fechado.';
   const speed = list.reduce((sum, it) => sum + (it.phase === 'download' && it.speed > 0 ? it.speed : 0), 0);
   $('speed').textContent = speed > 0 ? `${bytes(speed)}/s` : '';
-  $('items').replaceChildren(
+  if (!list.length) {
+    const empty = document.createElement('p');
+    empty.className = 'row empty';
+    empty.textContent = online ? 'Nada baixando agora.' : 'O YTA está fechado.';
+    $('now').replaceChildren(empty);
+    return;
+  }
+  $('now').replaceChildren(
     ...list.map((it) => {
       const moving = it.phase === 'download' || it.phase === 'convert';
       const paused = it.phase === 'paused';
       const pct = (moving || paused) && it.percent != null ? Math.floor(it.percent) : null;
       const el = document.createElement('div');
-      el.className = 'item';
+      el.className = 'row item';
       const line = document.createElement('div');
       line.className = 'line';
       const name = document.createElement('span');
@@ -122,12 +126,15 @@ function renderItems(list) {
 /* ---------- Downloads do navegador (chaves do YTA) ---------- */
 // Só as chaves do app (data-key); a chave geral do cabeçalho é da extensão.
 const switches = [...document.querySelectorAll('.switch[data-key]')];
+const askSw = $('sw-ask');
 function renderSettings(s) {
   const ok = Boolean(s) && typeof s.capture === 'boolean';
   for (const sw of switches) {
     sw.disabled = !ok;
     sw.setAttribute('aria-checked', String(ok && Boolean(s[sw.dataset.key])));
   }
+  // "Perguntar onde salvar" é a janela dos downloads acelerados: sem acelerar, fica travada (como nos Ajustes).
+  if (ok && !s.capture) askSw.disabled = true;
   $('closed-hint').hidden = ok;
 }
 async function loadSettings() {
@@ -137,6 +144,7 @@ for (const sw of switches) {
   sw.addEventListener('click', async () => {
     const next = sw.getAttribute('aria-checked') !== 'true';
     sw.setAttribute('aria-checked', String(next));
+    if (sw.dataset.key === 'capture') askSw.disabled = !next; // a dependente responde junto
     renderSettings(await ask({ type: 'settings-set', patch: { [sw.dataset.key]: next } }));
   });
 }
@@ -144,22 +152,16 @@ for (const sw of switches) {
 /* ---------- Sites em que o botão foi escondido ("Não mostrar em …" no menu do botão) ---------- */
 async function showHidden() {
   const { hiddenSites = [] } = await chrome.storage.sync.get('hiddenSites');
-  const el = $('hidden-sites');
-  if (!hiddenSites.length) {
-    el.textContent = 'Nenhum';
-    return;
-  }
-  el.textContent = `${hiddenSites.map((h) => h.replace(/^www\./, '')).join(', ')} · `;
-  const undo = document.createElement('button');
-  undo.type = 'button';
-  undo.className = 'link';
-  undo.textContent = 'Mostrar de novo';
-  undo.addEventListener('click', async () => {
-    await chrome.storage.sync.set({ hiddenSites: [] });
-    showHidden();
-  });
-  el.append(undo);
+  const names = hiddenSites.map((h) => h.replace(/^www\./, ''));
+  $('hidden-list').textContent = names.join(', ');
+  $('hidden-list').hidden = !names.length;
+  $('unhide').hidden = !names.length;
+  $('hidden-none').hidden = names.length > 0;
 }
+$('unhide').addEventListener('click', async () => {
+  await chrome.storage.sync.set({ hiddenSites: [] });
+  showHidden();
+});
 
 $('open').addEventListener('click', async () => {
   const r = await ask({ type: 'show' });

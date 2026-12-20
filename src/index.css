@@ -180,15 +180,6 @@
 @utility no-drag { -webkit-app-region: no-drag; app-region: no-drag; }
 
 /* ── Receitas compartilhadas ──────────────────────────────────────────────── */
-@utility label-micro {
-  font-family: var(--font-small);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption--line-height);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
 /* Campos: sans por padrão; o campo de DADO acrescenta font-mono no call site. */
 @utility input-field {
   @apply w-full h-8 px-2.5 text-body text-text-primary bg-bg-input border border-border-strong rounded-control outline-none placeholder:text-text-tertiary focus:border-text-secondary disabled:opacity-50;

@@ -59,10 +59,13 @@ function useTooltip(label) {
   return { show, hide, node };
 }
 
-/** Botão só de ícone: aria-label sempre, e o mesmo texto como tooltip no hover/foco. */
-export function IconButton({ label, children, size = 'md', className = '', ref: outerRef, ...props }) {
+/**
+ * Botão só de ícone: aria-label sempre, e o mesmo texto como tooltip no hover/foco. `tip` troca só
+ * a dica (ex.: com o atalho, "Ajustes (Ctrl+,)"); o nome acessível continua `label`.
+ */
+export function IconButton({ label, tip: tipText, children, size = 'md', className = '', ref: outerRef, ...props }) {
   const ref = useRef(null);
-  const tip = useTooltip(label);
+  const tip = useTooltip(tipText ?? label);
   // A ref de fora (menu, devolver o foco) e a nossa (posição da dica) apontam para o mesmo botão.
   const setRef = (el) => {
     ref.current = el;
@@ -234,14 +237,16 @@ export function PillGroup({ options, value, onChange, label, children }) {
 }
 
 /** Interruptor liga/desliga: dois canais (preenchimento e posição da bolinha). */
-export function Switch({ checked, onChange, label, labelledBy, disabled }) {
+export function Switch({ id, checked, onChange, label, labelledBy, describedBy, disabled }) {
   return (
     <button
+      id={id}
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={labelledBy ? undefined : label}
       aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={
@@ -359,7 +364,7 @@ export function Menu({ trigger, items, align = 'end', width = 220, label }) {
               it.separator ? (
                 <span key={i} role="separator" className="mx-1 my-1.5 h-px bg-border-subtle" />
               ) : it.heading ? (
-                <span key={i} className="label-micro px-2.5 pb-1 pt-2 text-text-tertiary">
+                <span key={i} className="px-2.5 pb-1 pt-2 text-minor font-medium text-text-tertiary">
                   {it.heading}
                 </span>
               ) : (

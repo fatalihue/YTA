@@ -294,7 +294,7 @@ function Progress({ data }) {
           <div className="grid grid-cols-[3fr_2fr_2fr_2fr] gap-3">
             {cells.map(([label, value]) => (
               <div key={label} className="flex min-w-0 flex-col gap-0.5">
-                <span className="label-micro text-text-tertiary">{label}</span>
+                <span className="text-minor text-text-tertiary">{label}</span>
                 <span className={`truncate tabular-nums ${value === dash || value === 'Pausado' ? 'text-text-secondary' : 'text-text-primary'}`}>{value}</span>
               </div>
             ))}

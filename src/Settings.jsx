@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from 'react';
-import { Loader2, X } from 'lucide-react';
-import { Button, IconButton, SegmentedControl, Switch } from './ui.jsx';
+import { Loader2 } from 'lucide-react';
+import { Button, SegmentedControl, Switch } from './ui.jsx';
+import { dayLabel, extensionStatus, timeLabel } from './labels.js';
 
 const api = window.yta;
 
@@ -11,224 +12,271 @@ const MP3_QUALITIES = [
   { value: 320, label: '320' },
 ];
 
+/** "hoje às 16:20" · "ontem às 22:10" · "em 12 de dez." */
+function when(at) {
+  const day = dayLabel(at);
+  return day === 'Hoje' || day === 'Ontem' ? `${day.toLowerCase()} às ${timeLabel(at)}` : `em ${day}`;
+}
+
 /*
- * Ajustes (2.0): painel por cima da lista, à direita. Junta o que antes ficava espalhado pela tela
- * (pasta, login, extensão, qualidade do MP3) e o que só existia na bandeja ou no popup da extensão
- * (as chaves dos downloads do navegador, iniciar com o Windows). Esc fecha; o foco fica no painel.
+ * Ajustes (revisto em dez/2026): página inteira no lugar da lista, numa coluna. Cada seção tem o
+ * nome à esquerda e as linhas num cartão; toda linha tem a mesma forma — título (e explicação) à
+ * esquerda, estado e controle à direita — e clicar em qualquer parte dela aciona o controle. O
+ * título "Ajustes" e o Voltar moram na barra de título. Esc volta; Ctrl+, abre e fecha (App).
  */
 export function Settings({
-  onClose, prefs, setPrefs, folderAudio, folderVideo, onChooseFolder, bitrate, setBitrate, compat, setCompat,
+  onClose, inert, prefs, setPrefs, folderAudio, folderVideo, onChooseFolder, bitrate, setBitrate, compat, setCompat,
   login, loggedIn, onLogin, onLogout, update, onUpdate,
 }) {
-  const panelRef = useRef(null);
-  // O foco vai para o PAINEL (não para o X): sem anel nem dica piscando ao abrir; o Tab segue dali.
+  const pageRef = useRef(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const mp3Id = useId();
+
+  // O foco vai para a página (sem anel): o Tab segue dali e as setas já rolam.
   useEffect(() => {
-    panelRef.current?.focus();
+    pageRef.current?.focus();
   }, []);
-  function onKeyDown(e) {
-    if (e.key === 'Escape') {
+  // Esc de qualquer lugar (inclusive da barra de título); quem tratou antes (a tela da atualização
+  // por cima) marca o evento e a página fica.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
       e.preventDefault();
-      onClose();
-      return;
-    }
-    if (e.key !== 'Tab') return;
-    // Foco preso no painel (diretriz §2: diálogo).
-    const all = [...panelRef.current.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex="0"]')];
-    const first = all[0];
-    const last = all.at(-1);
-    if (document.activeElement === panelRef.current) {
-      e.preventDefault();
-      (e.shiftKey ? last : first).focus();
-    } else if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  }
+      closeRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const sites = login.sites || {};
   const busyLogin = login.state === 'waiting' || login.state === 'checking';
+  const capture = prefs?.capture ?? true;
+  const ext = extensionStatus(prefs?.extension);
+  const autostart = prefs?.autostart;
+
   return (
-    <div className="absolute inset-x-0 bottom-0 top-titlebar z-modal">
-      <div aria-hidden className="absolute inset-0 bg-scrim-strong" onClick={onClose} />
-      <aside
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ajustes-titulo"
-        tabIndex={-1}
-        data-focus-anchor
-        onKeyDown={onKeyDown}
-        className="absolute inset-y-0 right-0 flex w-98 max-w-full flex-col border-l border-border-default bg-bg-surface shadow-dialog"
-      >
-        <div className="flex h-12 shrink-0 items-center gap-2 pl-6 pr-3">
-          <h2 id="ajustes-titulo" className="flex-1 font-display text-subtitle font-semibold">
-            Ajustes
-          </h2>
-          <IconButton label="Fechar ajustes" onClick={onClose}>
-            <X size={16} aria-hidden />
-          </IconButton>
-        </div>
+    <div
+      ref={pageRef}
+      role="region"
+      aria-labelledby="ajustes-titulo"
+      tabIndex={-1}
+      data-focus-anchor
+      data-ajustes
+      inert={inert}
+      className="absolute inset-x-0 bottom-0 top-titlebar z-modal overflow-y-auto bg-bg-base"
+    >
+      <div className="mx-auto flex max-w-250 flex-col gap-5 px-6 pb-5 pt-4">
+        <Section title="Pastas">
+          <FolderRow label="Áudio" path={folderAudio} onChange={() => onChooseFolder('audio')} />
+          <FolderRow label="Vídeo" path={folderVideo} onChange={() => onChooseFolder('video')} />
+          <FolderRow label="Arquivos" path={prefs?.fileFolder} onChange={() => onChooseFolder('file')} />
+        </Section>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pb-4" data-focus-inset>
-          <Section title="Pastas">
-            <FolderRow label="Áudio" path={folderAudio} onChange={() => onChooseFolder('audio')} />
-            <FolderRow label="Vídeo" path={folderVideo} onChange={() => onChooseFolder('video')} />
-            <FolderRow label="Arquivos" path={prefs?.fileFolder} onChange={() => onChooseFolder('file')} />
-          </Section>
+        <Section title="Formato">
+          <Row
+            title="Qualidade do MP3"
+            titleId={mp3Id}
+            value={
+              <span className="inline-flex items-center gap-2">
+                <SegmentedControl size="sm" labelId={mp3Id} options={MP3_QUALITIES} value={bitrate} onChange={setBitrate} />
+                <span className="text-minor text-text-tertiary">kbps</span>
+              </span>
+            }
+          />
+          <SwitchRow title="Vídeo compatível com WhatsApp" hint="Converte para H.264 quando preciso" checked={compat} onChange={setCompat} />
+        </Section>
 
-          <Section title="Formato">
-            <Row label="MP3">
-              <SegmentedControl size="sm" label="Qualidade do MP3, em kbps" options={MP3_QUALITIES} value={bitrate} onChange={setBitrate} />
-              <span className="text-minor text-text-tertiary">kbps</span>
-            </Row>
-            <SwitchRow
-              label="Converter vídeo para H.264 se preciso"
-              hint="Para o WhatsApp; o que já é H.264 não muda"
-              checked={compat}
-              onChange={setCompat}
-            />
-          </Section>
-
-          <Section title="Contas">
-            <StatusRow label="YouTube" on={Boolean(loggedIn && sites.youtube)} onText="Conectado" offText="Não conectado" />
-            <StatusRow label="Instagram" on={Boolean(loggedIn && sites.instagram)} onText="Conectado" offText="Não conectado" />
+        <Section title="Contas" note="Usadas só quando um site pede login">
+          <Row title="YouTube" value={<Status on={Boolean(loggedIn && sites.youtube)} text={loggedIn && sites.youtube ? 'Conectado' : 'Não conectado'} />} />
+          <Row title="Instagram" value={<Status on={Boolean(loggedIn && sites.instagram)} text={loggedIn && sites.instagram ? 'Conectado' : 'Não conectado'} />} />
+          <div className="flex min-h-12 flex-col justify-center px-4 py-1">
             {busyLogin ? (
-              <p className="flex min-h-9 items-center gap-1.5 text-minor text-text-secondary" aria-live="polite">
+              <p className="flex items-center gap-1.5 text-minor text-text-secondary" aria-live="polite">
                 <Loader2 size={12} aria-hidden className="shrink-0 motion-ok:animate-spin" />
                 {login.state === 'waiting'
                   ? `Entre nas contas na janela do ${login.browser || 'navegador'} e feche-a ao terminar.`
                   : 'Verificando o login…'}
               </p>
             ) : (
-              <div className="flex min-h-9 items-center gap-1">
+              <div className="flex items-center gap-1">
+                {/* -ml: o texto do botão alinha com os títulos das linhas */}
                 <Button variant="ghost" size="sm" className="-ml-2.5" onClick={onLogin}>
-                  {loggedIn ? 'Entrar em outro site…' : 'Entrar em sites…'}
+                  {loggedIn ? 'Entrar em outro site…' : 'Entrar nas contas…'}
                 </Button>
                 {loggedIn && (
-                  <Button variant="quiet" size="sm" onClick={onLogout}>
+                  <Button variant="quiet" size="sm" aria-label="Sair de todas as contas" onClick={onLogout}>
                     Sair de todos
                   </Button>
                 )}
               </div>
             )}
             {login.error && (
-              <p className="text-minor text-danger-fg" role="alert">
+              <p className="pb-1 text-minor text-danger-fg" role="alert">
                 {login.error}
               </p>
             )}
-          </Section>
+          </div>
+        </Section>
 
-          <Section title="Navegador">
-            <StatusRow
-              label="Extensão"
-              on={Boolean(prefs?.extension?.connected)}
-              onText="Conectada"
-              offText="Não conectada"
-              action={
-                <Button variant="ghost" size="sm" onClick={() => api.extensionHelp()}>
-                  {prefs?.extension?.connected ? 'Instruções…' : 'Conectar…'}
-                </Button>
-              }
-            />
+        <Section title="Navegador" note="Extensão do Chrome ou do Edge">
+          <Row
+            title="Extensão"
+            hint={ext.since ? `Última conexão ${when(ext.since)}` : undefined}
+            value={<Status on={ext.on} text={ext.text} />}
+          >
+            {ext.install && (
+              <Button variant="ghost" size="sm" className="-mr-2.5" aria-label="Conectar a extensão do navegador" onClick={() => api.extensionHelp()}>
+                Conectar…
+              </Button>
+            )}
+          </Row>
+          {/* "Perguntar onde salvar" é a janela dos downloads acelerados: sem acelerar, não vale. */}
+          <div>
             <SwitchRow
-              label="Acelerar downloads"
+              title="Acelerar downloads"
               hint="Arquivos de 1 MB ou mais, em até 8 conexões"
-              checked={prefs?.capture ?? true}
+              checked={capture}
               onChange={(v) => setPrefs({ capture: v })}
             />
-            <SwitchRow label="Perguntar onde salvar" checked={prefs?.askSave ?? true} onChange={(v) => setPrefs({ askSave: v })} />
-            <SwitchRow label="Mostrar janela de andamento" checked={prefs?.showProgress ?? true} onChange={(v) => setPrefs({ showProgress: v })} />
-          </Section>
-
-          <Section title="Sistema">
             <SwitchRow
-              label="Iniciar com o Windows"
-              hint={prefs?.autostart?.available ? 'Abre na bandeja, para a extensão sempre achar o YTA' : 'Só no app instalado'}
-              checked={Boolean(prefs?.autostart?.on)}
-              disabled={!prefs?.autostart?.available}
-              onChange={(v) => setPrefs({ autostart: v })}
+              indent
+              title="Perguntar onde salvar"
+              checked={prefs?.askSave ?? true}
+              disabled={!capture}
+              onChange={(v) => setPrefs({ askSave: v })}
             />
-            <div className="flex min-h-9 items-center gap-2 text-minor text-text-tertiary">
-              <span className="tabular-nums">Versão {prefs?.version}</span>
-              <span aria-hidden>·</span>
-              {update.state === 'ready' ? (
-                <>
-                  <span>versão {update.version} pronta</span>
-                  <Button variant="ghost" size="sm" onClick={onUpdate}>
-                    Atualizar…
-                  </Button>
-                </>
-              ) : update.state === 'downloading' ? (
-                <span className="tabular-nums">baixando a versão {update.version}… {Math.floor(update.percent || 0)}%</span>
-              ) : (
-                <span>atualiza sozinho</span>
-              )}
-            </div>
-          </Section>
-        </div>
-      </aside>
+          </div>
+          <SwitchRow title="Mostrar janela de andamento" checked={prefs?.showProgress ?? true} onChange={(v) => setPrefs({ showProgress: v })} />
+        </Section>
+
+        <Section title="Sistema">
+          <SwitchRow
+            title="Iniciar com o Windows"
+            hint={autostart?.available ? 'Abre na bandeja, para a extensão sempre achar o YTA' : 'Só no app instalado'}
+            checked={Boolean(autostart?.on)}
+            disabled={!autostart?.available}
+            onChange={(v) => setPrefs({ autostart: v })}
+          />
+          <Row title={<span className="tabular-nums">{prefs?.version ? `Versão ${prefs.version}` : 'Versão'}</span>} value={<UpdateStatus update={update} />}>
+            {update.state === 'ready' && (
+              <Button variant="ghost" size="sm" className="-mr-2.5" onClick={onUpdate}>
+                Atualizar…
+              </Button>
+            )}
+          </Row>
+        </Section>
+      </div>
     </div>
   );
 }
 
-function Section({ title, children }) {
+/** Nome à esquerda, linhas num cartão à direita (divisórias finas entre elas). */
+function Section({ title, note, children }) {
+  const id = useId();
   return (
-    <section className="flex flex-col">
-      <h3 className="label-micro mb-1 text-text-tertiary">{title}</h3>
-      {children}
+    <section aria-labelledby={id} className="flex gap-x-6">
+      <div className="flex w-36 shrink-0 flex-col gap-0.5">
+        {/* mt-px: na altura da 1ª linha do cartão, que começa depois da borda de 1 px */}
+        <h2 id={id} className="mt-px flex min-h-11 items-center font-semibold">
+          {title}
+        </h2>
+        {note && <p className="text-minor text-text-tertiary">{note}</p>}
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col divide-y divide-border-subtle overflow-hidden rounded-card border border-border-default bg-bg-card">
+        {children}
+      </div>
     </section>
   );
 }
 
-function Row({ label, children }) {
+/**
+ * Linha de um cartão: título (e explicação) à esquerda; valor e controle à direita. Com `htmlFor`
+ * a linha inteira é o <label> do controle — clicar em qualquer parte dela aciona o controle, que
+ * continua sendo a parada de Tab (o anel fica nele, longe da borda do cartão).
+ */
+function Row({ title, hint, value, children, htmlFor, titleId, hintId, disabled, indent }) {
+  const Tag = htmlFor ? 'label' : 'div';
   return (
-    <div className="flex min-h-9 items-center gap-3">
-      <span className="w-16 shrink-0 text-text-secondary">{label}</span>
+    <Tag
+      htmlFor={htmlFor}
+      className={
+        `group flex items-center gap-3 pr-4 ${indent ? 'pl-8' : 'pl-4'} ${hint ? 'min-h-15 py-1.5' : 'min-h-11 py-1'} ` +
+        (htmlFor && !disabled ? 'select-none hover:bg-wash-hover motion-ok:transition-colors motion-ok:duration-(--motion-fast)' : '')
+      }
+    >
+      <span className={`flex flex-col ${value ? 'shrink-0' : 'min-w-0 flex-1'}`}>
+        <span id={titleId} className={disabled ? 'text-text-disabled' : undefined}>
+          {title}
+        </span>
+        {hint && (
+          <span id={hintId} className="text-minor text-text-tertiary">
+            {hint}
+          </span>
+        )}
+      </span>
+      {value && <span className="flex min-w-0 flex-1 justify-end text-text-secondary">{value}</span>}
       {children}
-    </div>
+    </Tag>
+  );
+}
+
+function SwitchRow({ title, hint, checked, onChange, disabled, indent }) {
+  const id = useId();
+  return (
+    <Row htmlFor={id} title={title} hint={hint} titleId={`${id}t`} hintId={hint ? `${id}h` : undefined} disabled={disabled} indent={indent}>
+      <Switch id={id} checked={checked} onChange={onChange} labelledBy={`${id}t`} describedBy={hint ? `${id}h` : undefined} disabled={disabled} />
+    </Row>
   );
 }
 
 function FolderRow({ label, path, onChange }) {
+  const id = useId();
   return (
-    <Row label={label}>
-      <span className="min-w-0 flex-1 truncate font-mono text-minor" dir="rtl">
-        {/* rtl: caminho longo mostra o fim (a pasta), não o começo (C:\Users\…) */}
-        <bdi>{path || '—'}</bdi>
-      </span>
-      <Button variant="ghost" size="sm" aria-label={`Alterar a pasta de ${label.toLowerCase()}`} onClick={onChange}>
+    <Row
+      htmlFor={id}
+      title={label}
+      value={
+        // rtl: caminho longo mostra o fim (a pasta), não o começo (C:\Users\…)
+        <span id={`${id}p`} dir="rtl" className="min-w-0 truncate font-mono text-minor">
+          <bdi>{path || '—'}</bdi>
+        </span>
+      }
+    >
+      <Button
+        id={id}
+        variant="quiet"
+        size="sm"
+        className="-mr-2.5 group-hover:text-text-primary"
+        aria-label={`Alterar a pasta de ${label.toLowerCase()}`}
+        aria-describedby={`${id}p`}
+        onClick={onChange}
+      >
         Alterar…
       </Button>
     </Row>
   );
 }
 
-function StatusRow({ label, on, onText, offText, action }) {
+/** Ponto + palavra: o estado nunca só na cor. */
+function Status({ on, text }) {
   return (
-    <Row label={label}>
-      <span className="inline-flex flex-1 items-center gap-1.5">
-        <span aria-hidden className={`size-1.5 rounded-full ${on ? 'bg-success-fg' : 'bg-text-tertiary'}`} />
-        <span className={on ? 'text-text-primary' : 'text-text-secondary'}>{on ? onText : offText}</span>
-      </span>
-      {action}
-    </Row>
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${on ? 'bg-success-fg' : 'bg-text-tertiary'}`} />
+      <span className={`truncate ${on ? 'text-text-primary' : 'text-text-secondary'}`}>{text}</span>
+    </span>
   );
 }
 
-function SwitchRow({ label, hint, checked, onChange, disabled }) {
-  const id = useId();
-  return (
-    <div className={`flex items-center gap-3 ${hint ? 'min-h-11 py-1' : 'min-h-9'}`}>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span id={id} className={disabled ? 'text-text-disabled' : undefined}>
-          {label}
-        </span>
-        {hint && <span className="text-minor text-text-tertiary">{hint}</span>}
-      </div>
-      <Switch checked={checked} onChange={onChange} labelledBy={id} disabled={disabled} />
-    </div>
-  );
+/** "Em dia" só depois de o atualizador conferir; sem conferir (sem internet, desenvolvimento), não afirma. */
+function UpdateStatus({ update }) {
+  if (update.state === 'ready') return <span>Versão {update.version} pronta</span>;
+  if (update.state === 'downloading')
+    return (
+      <span className="tabular-nums">
+        Baixando a {update.version}… {Math.floor(update.percent || 0)}%
+      </span>
+    );
+  if (update.checkedAt) return <Status on text="Em dia" />;
+  return <span className="text-text-tertiary">Atualiza sozinho</span>;
 }

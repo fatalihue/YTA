@@ -261,7 +261,7 @@ export const DoneRow = memo(
 function SectionHeader({ label, children }) {
   return (
     <div className="flex h-band items-center gap-1 px-3">
-      <h2 className="label-micro text-text-tertiary">{label}</h2>
+      <h2 className="font-medium text-text-secondary">{label}</h2>
       <span className="flex-1" />
       {children}
     </div>

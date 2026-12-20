@@ -147,15 +147,6 @@
 @utility z-tooltip { z-index: var(--z-tooltip); }
 
 /* ── Receitas compartilhadas ──────────────────────────────────────────────── */
-@utility label-micro {
-  font-family: var(--font-small);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption--line-height);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
 /* Campos: sans por padrão; o campo de DADO acrescenta font-mono no call site. */
 @utility input-field {
   @apply w-full h-8 px-2 text-body text-text-primary bg-bg-input border border-border-default rounded outline-none placeholder:text-text-tertiary focus:border-accent-solid disabled:opacity-50;

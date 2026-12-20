@@ -1786,6 +1786,10 @@ function setupUpdater() {
     setUpdate({ state: 'downloading', version: info.version, percent: 0, notes: releaseNotesText(info.releaseNotes) }),
   );
   autoUpdater.on('download-progress', (p) => setUpdate({ ...updateState, state: 'downloading', percent: p.percent }));
+  // Conferiu e não há versão nova: os Ajustes dizem "Em dia" (sem conferir, não afirmam nada).
+  autoUpdater.on('update-not-available', () => {
+    if (updateState.state === 'idle') setUpdate({ state: 'idle', checkedAt: Date.now() });
+  });
   autoUpdater.on('update-downloaded', (info) => {
     setUpdate({ state: 'ready', version: info.version, notes: releaseNotesText(info.releaseNotes) });
     // YTA só na bandeja: avisa; o clique abre a janela, que já mostra a tela da atualização.
