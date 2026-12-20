@@ -104,7 +104,8 @@ arquivo de 1 GB 39 → 62 MB/s (o limite do link). Onde uma conexão já enche o
   conexões (no vídeo, o formato/resolução), com a etapa ("Buscando o vídeo…", "Baixando vídeo",
   "Juntando vídeo e áudio"…). **Pausar/Retomar** e **Cancelar** agem no item da fila; **Esconder**
   (ou X, ou Esc) só fecha a janela — o download segue e avisa por notificação no fim. Ao terminar, a
-  mesma janela mostra **Concluído** (tamanho, média, tempo) com Abrir e Abrir pasta; com erro,
+  mesma janela mostra **Concluído** (tamanho, média, tempo e, no arquivo, o máximo de conexões —
+  também quando o download acaba antes de ela abrir) com Abrir e Abrir pasta; com erro,
   **Tentar de novo**. Aparece na frente sem roubar o foco, no máximo 3 de cada vez (em cascata; os
   demais só na fila). **Não mostrar esta janela** desliga para os próximos. O que se cola no próprio
   app não abre janela (a fila já mostra).

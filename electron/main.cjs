@@ -863,7 +863,7 @@ async function captureDownload(body) {
 const DIALOG_WIDTH = 480;
 const PROGRESS_MAX = 3;
 const dialogs = new Map(); // webContents.id → { data, resolve, focus, slot }
-const progressWins = new Map(); // id do item na fila → { w, last, doneSize }
+const progressWins = new Map(); // id do item na fila → { w, last, payload, doneSize }
 
 function openDialog(kind, data, { focus = true, slot = 0, onWindow } = {}) {
   return new Promise((resolve) => {
@@ -974,7 +974,7 @@ function openProgress(item) {
   if (!bridge.downloadPrefs().showProgress) return false;
   if (progressWins.has(item.id)) return true;
   if (progressWins.size >= PROGRESS_MAX) return false;
-  const entry = { w: null, last: null, doneSize: undefined };
+  const entry = { w: null, last: null, payload: null, doneSize: undefined };
   progressWins.set(item.id, entry);
   const data = {
     id: item.id,
@@ -1026,6 +1026,9 @@ function progressUpdate(list) {
     const key = JSON.stringify(payload);
     if (key === entry.last) continue;
     entry.last = key;
+    entry.payload = payload;
+    const d = dialogs.get(w.webContents.id);
+    if (d) d.data = payload; // a janela que ainda está abrindo já nasce com o estado atual
     w.webContents.send('progress-update', payload);
     const name = it.title || hostOf(it.url);
     w.setTitle(
@@ -1037,6 +1040,13 @@ function progressUpdate(list) {
     );
   }
 }
+
+// A janela demora a abrir: o que foi enviado antes de ela ouvir se perdeu (num download rápido,
+// tudo). Quando fica pronta, recebe o último estado pelo mesmo canal (a ordem se mantém).
+ipcMain.on('progress-ready', (e) => {
+  const entry = [...progressWins.values()].find((x) => x.w && !x.w.isDestroyed() && x.w.webContents.id === e.sender.id);
+  if (entry?.payload) e.sender.send('progress-update', entry.payload);
+});
 
 // Botões da janela de andamento: quem manda na fila é a janela principal.
 ipcMain.handle('item-action', (e, action) => {

@@ -170,27 +170,23 @@ function Progress({ data }) {
   const [it, setIt] = useState(data);
   const [dontShow, setDontShow] = useState(false);
   // O que a janela acumula por conta própria: tamanho de cada parte baixada (vídeo e áudio vêm
-  // separados), o último percentual (pausado) e o tempo ativo (média e duração no fim).
-  const track = useRef({ sizes: {}, got: {}, conns: 0, percent: 0, active: 0, at: 0, phase: null });
-  useEffect(
-    () =>
-      api.onProgressUpdate((next) => {
-        const t = track.current;
-        const now = Date.now();
-        if (t.at && ACTIVE.includes(t.phase)) t.active += now - t.at;
-        t.at = now;
-        t.phase = next.phase;
-        if (next.phase === 'download') {
-          const part = next.part || 'main';
-          if (next.size) t.sizes[part] = next.size;
-          if (next.done != null) t.got[part] = next.done;
-          if (next.conns > t.conns) t.conns = next.conns;
-        }
-        if (ACTIVE.includes(next.phase) && next.percent != null) t.percent = next.percent;
-        setIt(next);
-      }),
-    [],
-  );
+  // separados) e o último percentual (pausado). O tempo ativo e o máximo de conexões vêm da fila:
+  // a janela demora a abrir, e um download rápido termina antes de ela ver qualquer passo.
+  const track = useRef({ sizes: {}, got: {}, percent: 0 });
+  useEffect(() => {
+    const off = api.onProgressUpdate((next) => {
+      const t = track.current;
+      if (next.phase === 'download') {
+        const part = next.part || 'main';
+        if (next.size) t.sizes[part] = next.size;
+        if (next.done != null) t.got[part] = next.done;
+      }
+      if (ACTIVE.includes(next.phase) && next.percent != null) t.percent = next.percent;
+      setIt(next);
+    });
+    api.progressReady(); // o que mudou enquanto ela abria se perdeu: pede o último estado
+    return off;
+  }, []);
 
   const t = track.current;
   const file = it.kind === 'file';
@@ -200,7 +196,7 @@ function Progress({ data }) {
   const downloaded = sum(t.sizes);
   const got = sum(t.got); // pausado: o que já veio, não o tamanho
   const last = file
-    ? ['Conexões', it.phase === 'download' && it.conns > 0 ? String(it.conns) : it.phase === 'done' && t.conns ? String(t.conns) : '—']
+    ? ['Conexões', it.phase === 'download' && it.conns > 0 ? String(it.conns) : it.phase === 'done' && it.peakConns ? String(it.peakConns) : '—']
     : ['Formato', it.format === 'video' ? (it.height ? `${it.height}p · MP4` : 'MP4') : FORMAT_LABEL[it.format] || '—'];
   const dash = '—';
   const cells =
@@ -223,8 +219,8 @@ function Progress({ data }) {
           : it.phase === 'done'
             ? [
                 ['Tamanho', bytes(it.doneSize) || dash],
-                ['Média', it.doneSize && t.active > 1000 ? `${bytes(it.doneSize / (t.active / 1000))}/s` : dash],
-                ['Tempo', t.active > 0 ? duration(Math.max(1, t.active / 1000)) : dash],
+                ['Média', it.doneSize && it.activeMs > 0 ? `${bytes(it.doneSize / (it.activeMs / 1000))}/s` : dash],
+                ['Tempo', it.activeMs > 0 ? duration(Math.max(1, it.activeMs / 1000)) : dash],
                 last,
               ]
             : [['Baixado', dash], ['Velocidade', dash], ['Restante', dash], last];

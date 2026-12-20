@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld('yta', {
   openFile: (file) => ipcRenderer.invoke('open-file', file),
   setDownloadPrefs: (patch) => ipcRenderer.invoke('download-prefs-set', patch),
   onProgressUpdate: (cb) => subscribe('progress-update', cb),
+  progressReady: () => ipcRenderer.send('progress-ready'), // a janela de andamento já ouve: manda o último estado
   itemAction: (action) => ipcRenderer.invoke('item-action', action), // da janela de andamento para a fila
   onItemAction: (cb) => subscribe('item-action', cb),
   // 2.0: prévias, Ajustes num lugar só, copiar.

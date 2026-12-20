@@ -216,9 +216,11 @@ export default function App() {
       else if (e.type === 'resolution') patch(e.id, { height: e.height });
       else if (e.type === 'progress') {
         const { id, type, stage, ...p } = e;
-        // Ao trocar de etapa o progresso recomeça do zero.
+        // Ao trocar de etapa o progresso recomeça do zero; o máximo de conexões vale o item todo.
         patch(id, (it) =>
-          ACTIVE.includes(it.phase) ? { phase: stage, progress: { ...(it.phase === stage ? it.progress : {}), ...p } } : {},
+          ACTIVE.includes(it.phase)
+            ? { phase: stage, progress: { ...(it.phase === stage ? it.progress : {}), ...p }, ...(p.peak > (it.peakConns || 0) ? { peakConns: p.peak } : {}) }
+            : {},
         );
       }
     });
@@ -305,6 +307,7 @@ export default function App() {
           // Para a janela de andamento (electron/main.cjs > progressUpdate) e o popup da extensão.
           done: it.progress?.done ?? null, size: it.progress?.size ?? null, speed: it.progress?.speed ?? null,
           eta: it.progress?.eta ?? null, conns: it.progress?.conns ?? null, height: it.height || null,
+          peakConns: it.peakConns || null, activeMs: it.activeMs || null, // no fim: máximo de conexões e tempo ativo
           files: it.files || null, folder: it.folder || null, pausing: Boolean(it.pausing), retry: it.retry ? (it.retry.browser ? 'browser' : 'other') : null,
           thumb: it.thumb || null,
         })),
@@ -343,6 +346,7 @@ export default function App() {
     for (const item of next) {
       running.current.set(item.id, item.kind);
       patch(item.id, { phase: 'preparing', progress: {}, error: null, retry: null });
+      const startedAt = Date.now();
       const { id, uid: u, key, prefix, url, folder: dir, format: fmt, bitrate: kbps, maxHeight: cap, compat: h264, mediaUrl, referer, pageTitle, kind, title, fileName } = item;
       api
         .run({ id, uid: u, key, prefix, url, folder: dir, format: fmt, bitrate: kbps, maxHeight: cap, compat: h264, mediaUrl, referer, kind, fileName, title: kind === 'file' ? title : pageTitle })
@@ -351,6 +355,8 @@ export default function App() {
           running.current.delete(item.id);
           const wasPausing = pausing.current.has(item.id);
           const finishedAt = Date.now();
+          // Tempo ativo, somado entre pausas: a janela de andamento mostra a média e a duração no fim.
+          patch(item.id, (it) => ({ activeMs: (it.activeMs || 0) + (finishedAt - startedAt) }));
           if (r.ok) patch(item.id, { phase: 'done', file: r.file, files: r.files || [r.file], retry: null, finishedAt });
           else if (r.cancelled && wasPausing) patch(item.id, { phase: 'paused', pausing: false, retry: null });
           else if (r.cancelled) patch(item.id, { phase: 'cancelled', retry: null, finishedAt });
@@ -679,7 +685,7 @@ export default function App() {
     } else api.cancel(item.id);
   }
   const retry = (item) =>
-    patch(item.id, { phase: item.kind === 'playlist' ? 'listing' : 'queued', progress: {}, error: null, needsLogin: false, finishedAt: null });
+    patch(item.id, { phase: item.kind === 'playlist' ? 'listing' : 'queued', progress: {}, error: null, needsLogin: false, finishedAt: null, activeMs: 0, peakConns: 0 });
 
   /** url: site de um item que pediu login (abre numa aba a mais na janela de login). */
   async function login(url) {

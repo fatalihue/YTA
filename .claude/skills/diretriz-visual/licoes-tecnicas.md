@@ -215,3 +215,12 @@ foco, tipografia ou fazer codemod.
 55. **`all: unset` anula o `hidden`:** o `[hidden] { display: none }` do navegador perde para
     qualquer `display` do autor, e `all: unset` define um. Folha própria (popup, Shadow DOM) leva
     `[hidden] { display: none !important; }`.
+56. **Janela que abre depois perde o começo:** o que o processo principal manda antes de a página
+    ouvir (`ipcRenderer.on` montado num efeito) some, e um download rápido acaba antes disso — a
+    janela de andamento ficava com "—" em média, tempo e conexões. Números de resumo vêm da fonte
+    (a fila soma o tempo ativo; o motor guarda o máximo de conexões), a janela nasce com o último
+    estado (`dialog-data`) e, já ouvindo, pede de novo pelo mesmo canal (`progress-ready`).
+57. **"Menos movimento" não corta transição em curso:** sem a regra `motion-ok:`, o
+    `transition-property` volta ao padrão `all`, que ainda casa com a propriedade, e a transição
+    que já começou vai até o fim. Captura logo depois de uma mudança saía com a barra no meio: o teste
+    espera `CSSTransition.finished` (1 s no máximo) e dois quadros antes de capturar.

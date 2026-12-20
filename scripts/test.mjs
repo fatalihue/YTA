@@ -135,6 +135,13 @@ async function connect(port, match, ms = 40000) {
   w.click = (t) => w.ev(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.innerText.trim() === ${JSON.stringify(t)} || x.getAttribute('aria-label') === ${JSON.stringify(t)}); b?.click(); return Boolean(b); })()`);
   w.shot = async (name, theme) => {
     if (theme) await w.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }] }); // sem animação: o tema troca na hora
+    // Transições em curso terminam (a barra chegando a 100%: "menos movimento" não corta uma que já
+    // começou) e mais dois quadros, para a captura sair redesenhada no tema novo. 1 s no máximo.
+    await w.ev(`new Promise((r) => {
+      const done = () => requestAnimationFrame(() => requestAnimationFrame(() => r(1)));
+      Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)).then(done, done);
+      setTimeout(() => r(1), 1000);
+    })`);
     const s = await w.cdp('Page.captureScreenshot', { format: 'png' });
     if (s) writeFileSync(join(out, `${name}.png`), Buffer.from(s.data, 'base64'));
   };
@@ -366,6 +373,9 @@ async function testExtension(app, A) {
   check(await until(() => existsSync(file) && sha(readFileSync(file)) === sha(big), 40000), 'acelerador: arquivo íntegro (SHA-256)');
   const prog = await connect(9615, (t) => t.url.endsWith('#progress'), 10000).catch(() => null);
   check(prog && (await prog.has(/Concluído/, 15000)), 'janela de andamento: abre e termina em "Concluído"');
+  // 12 MB daqui terminam antes de a janela abrir: mesmo assim ela mostra os números do fim.
+  const fim = prog && (await prog.has(/Média \| \d[^|]*\/s \| Tempo \| \d+:\d\d \| Conexões \| \d/, 5000));
+  check(fim, `janela de andamento: média, tempo e conexões no fim (${((fim || (await prog?.text())) || '').match(/Tamanho.*?Conexões \| \S+/)?.[0] || 'sem a janela'})`);
   if (prog) await prog.shot('andamento-dark', 'dark'), await prog.shot('andamento-light', 'light');
 
   // popup e chave geral

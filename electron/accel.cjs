@@ -149,7 +149,8 @@ function writeState(file, state) {
 
 /**
  * Baixa `url` para `part`. stateFile guarda os pedaços (retomada). onProgress recebe
- * { done, size, speed, eta, conns }. Cancelar/pausar: abortar `signal` (o estado fica salvo).
+ * { done, size, speed, eta, conns, peak } (peak: o máximo de conexões ao mesmo tempo) e, no último
+ * aviso, true como segundo argumento. Cancelar/pausar: abortar `signal` (o estado fica salvo).
  */
 async function download({ url, opts = {}, part, stateFile, signal, onProgress = () => {}, connections = CONNECTIONS }) {
   const info = await probe(url, opts, signal);
@@ -202,6 +203,7 @@ async function download({ url, opts = {}, part, stateFile, signal, onProgress = 
     });
   let received = 0; // bytes recebidos nesta sessão (velocidade)
   const busy = () => segments.filter((s) => s.busy).length;
+  let peak = 0; // o máximo de conexões ao mesmo tempo (a janela de andamento mostra no fim)
 
   /** Próximo pedaço livre; sem livre, metade do maior que está sendo baixado. */
   function nextSegment() {
@@ -311,6 +313,7 @@ async function download({ url, opts = {}, part, stateFile, signal, onProgress = 
         seg = nextSegment();
         if (!seg) return;
         seg.busy = true;
+        peak = Math.max(peak, busy());
         let backoff = 0;
         const before = seg.pos;
         try {
@@ -369,7 +372,7 @@ async function download({ url, opts = {}, part, stateFile, signal, onProgress = 
   let lastReceived = 0;
   let lastAt = Date.now();
   let ticks = 0;
-  const tick = () => {
+  const tick = (last = false) => {
     const now = Date.now();
     const instant = ((received - lastReceived) * 1000) / Math.max(1, now - lastAt);
     lastReceived = received;
@@ -377,7 +380,7 @@ async function download({ url, opts = {}, part, stateFile, signal, onProgress = 
     speed = speed === null ? instant : speed * 0.7 + instant * 0.3;
     const left = segments.reduce((sum, s) => sum + (s.end === Infinity ? 0 : s.end - s.recv), 0);
     const done = size ? size - left : segments[0].recv;
-    onProgress({ done, size, speed, eta: size && speed > 0 ? left / speed : null, conns: busy() });
+    onProgress({ done, size, speed, eta: size && speed > 0 ? left / speed : null, conns: busy(), peak }, last);
     if (++ticks % 2 === 0 && info.ranges) writeState(stateFile, state());
   };
   const timer = setInterval(tick, 500);
@@ -408,7 +411,7 @@ async function download({ url, opts = {}, part, stateFile, signal, onProgress = 
     if (fatal) throw fatal;
     if (signal?.aborted) throw signal.reason || new Error('aborted');
     if (segments.some((s) => s.pos < s.end)) throw new Error('O download parou antes do fim. Tente de novo.');
-    tick();
+    tick(true); // o último aviso passa sempre: 100% e o máximo de conexões
   } finally {
     clearInterval(ramp);
     clearInterval(timer);
