@@ -3,6 +3,7 @@ dist/
 release/
 release-build/
 vendor/
+test-results/
 build/release-notes.md
 *.log
 

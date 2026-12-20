@@ -140,13 +140,16 @@ npm install
 npm start                      # compila e abre o app
 npm run dist                   # gera release/YTA-Setup-x.y.z.exe + latest.yml (sem publicar)
 npm run icons                  # regera os ícones (exe/atalhos .ico, bandeja, notificação, extensão)
+npm test                       # compila e testa tudo num perfil isolado (~30 s; abre o Edge fora da tela)
 npm run ffmpeg                 # baixa o ffmpeg fixado para vendor/ (start e dist já chamam)
 
 npm version patch              # sobe a versão (commit + tag)
 npm run release -- "- Novidade 1" "- Novidade 2"
 ```
 
-Testes automáticos podem abrir o app de desenvolvimento num perfil isolado: `YTA_TEST_USERDATA`
+`npm test` (`scripts/test.mjs`) confere a janela, as conversões, o atualizador e a extensão no Edge, e
+no fim compara o estado do YTA instalado com o de antes; as capturas ficam em `test-results/`. Por
+baixo, o app de desenvolvimento abre num perfil isolado: `YTA_TEST_USERDATA`
 (histórico, fila, ajustes, localStorage) e `YTA_TEST_DOWNLOADS` (Downloads, Música e Vídeos). Para a
 tela de atualização, `YTA_UPDATE_URL` aponta para um feed em localhost: baixa para
 `%LOCALAPPDATA%\yta-updater-test` (não o cache do app instalado) e nunca instala. Em modo de teste o

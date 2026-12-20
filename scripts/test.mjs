@@ -1,0 +1,357 @@
+// Teste completo do YTA: `npm test` (~30 s; precisa de internet e do Edge). Roda num perfil ISOLADO
+// (pastas temporárias, portas 47831+), então o YTA do usuário pode ficar aberto: o estado dele é
+// conferido antes e depois. Em paralelo onde não há dependência: janela + conversões (app A) e
+// atualizador (app B, feed local, nunca instala); depois, a extensão no Edge, fora da tela, com o A.
+// Capturas em test-results/. Usa a pasta dist/ como está: rodar depois de `npm run build`.
+import { createServer } from 'node:http';
+import { spawn, execFile, execFileSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+const repo = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '');
+const out = join(repo, 'test-results');
+mkdirSync(out, { recursive: true });
+const electron = join(repo, 'node_modules/electron/dist/electron.exe');
+const ffmpeg = join(repo, 'vendor/ffmpeg.exe');
+const edgeExe = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].map((d) => join(d || '', 'Microsoft/Edge/Application/msedge.exe')).find(existsSync);
+// Aberto de dentro de um app empacotado (MSIX), o %APPDATA% pode ser uma cópia virtualizada: os dados
+// reais do usuário se leem pelo compartilhamento administrativo, quando ele responde.
+const local = join(homedir(), 'AppData');
+const share = `\\\\localhost\\${local.replace(':', '$')}`;
+const REAL = existsSync(share) ? share : local;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sha = (b, enc = 'hex') => createHash(enc === 'hex' ? 'sha256' : 'sha512').update(b).digest(enc);
+const T = mkdtempSync(join(tmpdir(), 'yta-teste-'));
+const procs = [];
+let failures = 0;
+const check = (cond, what) => {
+  if (!cond) failures++;
+  console.log(`${cond ? 'ok    ' : 'FALHOU'} ${what}`);
+  return cond;
+};
+/** Espera a condição (sem tempo fixo); devolve o valor ou null. */
+async function until(fn, ms = 30000, every = 150) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await Promise.resolve().then(fn).catch(() => null);
+    if (v) return v;
+    if (Date.now() > end) return null;
+    await sleep(every);
+  }
+}
+
+/* ---------- estado real do usuário (antes/depois) ---------- */
+const stat = (p) => (existsSync(p) ? `${statSync(p).size}:${statSync(p).mtimeMs}` : 'não existe');
+const tree = (d) => (existsSync(d) ? readdirSync(d, { recursive: true }).map((f) => `${f}=${stat(join(d, String(f)))}`).sort().join('|') : 'não existe');
+const real = () => ({
+  ajustes: stat(`${REAL}\\Roaming\\yta\\bridge.json`),
+  testesNoHistorico: String(((existsSync(`${REAL}\\Roaming\\yta\\history.json`) ? readFileSync(`${REAL}\\Roaming\\yta\\history.json`, 'utf8') : '').match(/127\.0\.0\.2/g) || []).length),
+  atualizador: tree(`${REAL}\\Local\\yta-updater`),
+  clipes: ['Music', 'Videos', 'Downloads'].flatMap((d) => (existsSync(join(homedir(), d)) ? readdirSync(join(homedir(), d)) : []).filter((f) => /^(Clipe|grande|pacote-teste|Me at the zoo)/i.test(f))).join(),
+  protocolo: (() => { try { return execFileSync('reg', ['query', 'HKCU\\Software\\Classes\\yta\\shell\\open\\command'], { encoding: 'latin1' }).match(/REG_SZ\s+(.*)/)?.[1] || ''; } catch { return ''; } })(),
+});
+const before = real();
+
+/* ---------- arquivos e servidor ---------- */
+const gen = (name, args) => {
+  const f = join(T, name);
+  execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=480x270:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '6', ...args, f]);
+  return readFileSync(f);
+};
+const h264 = gen('h264.mp4', ['-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '2M', '-c:a', 'aac', '-movflags', '+faststart']);
+const vp9 = gen('vp9.webm', ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '600k', '-c:a', 'libopus']);
+const zip = randomBytes(36 * 1024 * 1024);
+const big = randomBytes(12 * 1024 * 1024);
+const html = (title, body) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>body{margin:0;padding:24px;background:#222}video{display:block;margin-bottom:16px}</style></head><body>${body}</body></html>`;
+const vid = (id, src) => `<video id="${id}" src="${src}" width="480" height="270" muted></video>`;
+const FILES = { '/h264.mp4': [h264, 'video/mp4'], '/vp9.webm': [vp9, 'video/webm'], '/pacote-teste.zip': [zip, 'application/zip'], '/grande.bin': [big, 'application/octet-stream'] };
+const PAGES = {
+  '/h264.html': html('Clipe H264', vid('v', '/h264.mp4')),
+  '/vp9.html': html('Clipe VP9', vid('v', '/vp9.webm')),
+  '/dois.html': html('Clipes do teste', `${vid('v1', '/h264.mp4')}${vid('v2', '/h264.mp4?b')}<a id="big" href="/grande.bin">arquivo</a>`),
+};
+const web = createServer((req, res) => {
+  const path = req.url.split('?')[0];
+  if (PAGES[path]) return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }), res.end(PAGES[path]);
+  const f = FILES[path];
+  if (!f) return res.writeHead(404), res.end();
+  const [data, type] = f;
+  const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
+  const start = m ? Number(m[1]) : 0;
+  const end = m && m[2] ? Number(m[2]) : data.length - 1;
+  res.writeHead(m ? 206 : 200, {
+    'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1,
+    ...(m ? { 'Content-Range': `bytes ${start}-${end}/${data.length}` } : {}),
+    ...(/zip|bin/.test(path) ? { 'Content-Disposition': `attachment; filename="${path.slice(1)}"` } : {}),
+  });
+  if (req.method === 'HEAD') return res.end();
+  // Só o zip (pausar/retomar) e o clipe pedido pela página de dois vídeos (andamento) vão devagar.
+  const slow = path === '/pacote-teste.zip' || (path === '/h264.mp4' && !/Edg/.test(req.headers['user-agent'] || '') && /dois/.test(req.headers.referer || ''));
+  if (!slow) return res.end(data.subarray(start, end + 1));
+  let pos = start;
+  const send = () => {
+    if (res.destroyed) return;
+    if (pos > end) return res.end();
+    res.write(data.subarray(pos, Math.min(pos + 32768, end + 1)));
+    pos += 32768;
+    setTimeout(send, 40);
+  };
+  send();
+});
+const fake = randomBytes(2 * 1024 * 1024);
+const feed = createServer((req, res) => {
+  if (/latest\.yml/.test(req.url)) {
+    return res.end(`version: 9.9.9\nfiles:\n  - url: YTA-Setup-9.9.9.exe\n    sha512: ${sha(fake, 'base64')}\n    size: ${fake.length}\npath: YTA-Setup-9.9.9.exe\nsha512: ${sha(fake, 'base64')}\nreleaseDate: '2026-12-20T00:00:00.000Z'\nreleaseNotes: |-\n  - Novidade de teste.\n`);
+  }
+  if (/YTA-Setup-9\.9\.9\.exe$/.test(req.url)) return res.writeHead(200, { 'Content-Length': fake.length }), res.end(fake);
+  res.writeHead(404);
+  res.end();
+});
+await Promise.all([new Promise((r) => web.listen(8899, '127.0.0.2', r)), new Promise((r) => feed.listen(8897, '127.0.0.1', r))]);
+const base = 'http://127.0.0.2:8899';
+
+/* ---------- apoio: CDP ---------- */
+async function connect(port, match, ms = 40000) {
+  const target = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(match), ms, 200);
+  if (!target) throw new Error(`alvo não apareceu na porta ${port}`);
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((r, j) => (ws.addEventListener('open', r), ws.addEventListener('error', j)));
+  let id = 0;
+  const pending = new Map();
+  const w = { errors: [] };
+  ws.addEventListener('message', (m) => {
+    const msg = JSON.parse(m.data);
+    if (pending.has(msg.id)) pending.get(msg.id)(msg.result), pending.delete(msg.id);
+    else if (msg.method === 'Runtime.exceptionThrown') w.errors.push(msg.params.exceptionDetails?.exception?.description || msg.params.exceptionDetails?.text);
+  });
+  w.cdp = (method, params = {}, limit = 15000) =>
+    Promise.race([new Promise((r) => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); }), sleep(limit).then(() => null)]);
+  w.ev = async (expression, limit) => (await w.cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, limit))?.result?.value;
+  w.text = async () => ((await w.ev('document.body.innerText')) || '').replace(/\s*\n+\s*/g, ' | ');
+  w.has = (re, limit) => until(async () => { const t = await w.text(); return re.test(t) && t; }, limit);
+  w.click = (t) => w.ev(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.innerText.trim() === ${JSON.stringify(t)} || x.getAttribute('aria-label') === ${JSON.stringify(t)}); b?.click(); return Boolean(b); })()`);
+  w.shot = async (name, theme) => {
+    if (theme) await w.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }] }); // sem animação: o tema troca na hora
+    const s = await w.cdp('Page.captureScreenshot', { format: 'png' });
+    if (s) writeFileSync(join(out, `${name}.png`), Buffer.from(s.data, 'base64'));
+  };
+  await w.cdp('Runtime.enable');
+  return w;
+}
+// Janela encoberta: sem isto o Chromium para de desenhar e atrasa os timers dela.
+const UNTHROTTLED = ['--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'];
+function startApp(name, port, env = {}) {
+  const data = join(T, name);
+  mkdirSync(join(data, 'bin'), { recursive: true });
+  // Com o YTA instalado, aproveita o yt-dlp dele; sem, o app de teste baixa o seu.
+  const ytdlp = `${REAL}\\Roaming\\yta\\bin\\yt-dlp.exe`;
+  if (existsSync(ytdlp)) {
+    copyFileSync(ytdlp, join(data, 'bin', 'yt-dlp.exe'));
+    writeFileSync(join(data, 'bin', 'last-update-check'), new Date().toISOString());
+  }
+  const downloads = join(T, `${name}-downloads`);
+  mkdirSync(downloads);
+  const p = spawn(electron, [repo, `--remote-debugging-port=${port}`, ...UNTHROTTLED], { stdio: 'ignore', env: { ...process.env, YTA_TEST_USERDATA: data, YTA_TEST_DOWNLOADS: downloads, ...env } });
+  procs.push(p);
+  return { p, data, downloads };
+}
+const mainPage = (t) => t.type === 'page' && t.url.endsWith('index.html');
+
+/* ---------- janela ---------- */
+async function testWindow(app, A) {
+  const type = (v) => app.ev(`(() => { const el = document.getElementById('link'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('input', { bubbles: true })); el.focus(); return true; })()`);
+  const paste = (v) => app.ev(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', ${JSON.stringify(v)}); document.getElementById('link').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return true; })()`);
+  await type('https://www.youtube.com/watch?v=jNQXAC9IVRw');
+  check(await app.has(/Me at the zoo.*sem conversão · ~\d+/, 40000), 'janela: prévia do YouTube com título e tamanho');
+  await app.ev(`[...document.querySelectorAll('button[aria-haspopup=menu]')].find((b) => b.innerText.includes('Vídeo'))?.click(); 1`);
+  const role = await until(() => app.ev(`document.activeElement?.getAttribute('role')?.startsWith('menuitem') && document.querySelector('[role=menu]').innerText.replace(/\\n+/g, ' ')`), 5000);
+  check(/Melhor 240p/.test(role || ''), `janela: menu de resolução com foco (${role})`);
+  await app.ev(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 1`);
+  await app.ev(`document.getElementById('link').select(); 1`);
+  await paste(`https://youtu.be/aaaaaaaaaaa\nhttps://www.youtube.com/watch?v=bbbbbbbbbbb`);
+  check(await app.has(/2 links colados/, 5000), 'janela: colar por cima troca por vários links');
+  await app.click('Limpar');
+
+  await type(`${base}/pacote-teste.zip`);
+  check(await app.has(/pacote-teste\.zip.*36,0 MB.*até 8 conexões/, 15000), 'janela: prévia de arquivo');
+  await app.click('Baixar');
+  check(await app.has(/Agora.*pacote-teste\.zip.*\d+%.*[2-8] conexões/i, 20000), 'janela: baixando em várias conexões');
+  await app.ev(`document.querySelector('li [aria-label="Pausar"]')?.click(); 1`);
+  check(await app.has(/Pausado · .* de 36,0 MB · continua de onde parou/, 10000), 'janela: pausar guarda o que veio');
+  await app.shot('janela-dark', 'dark');
+  await app.shot('janela-light', 'light');
+  await app.click('Retomar');
+  check(await app.has(/Hoje.*pacote-teste\.zip.*Arquivo · 36,0 MB/i, 60000), 'janela: terminou e foi para "Hoje"');
+  const f = join(A.downloads, 'pacote-teste.zip');
+  check(existsSync(f) && sha(readFileSync(f)) === sha(zip), 'janela: arquivo íntegro depois de pausar e retomar (SHA-256)');
+  await app.click('Buscar nos baixados');
+  await until(() => app.ev(`Boolean(document.getElementById('busca'))`), 3000);
+  await app.ev(`(() => { const el = document.getElementById('busca'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'nada-disso'); el.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
+  check(await app.has(/Nada encontrado/, 4000), 'janela: busca filtra');
+  await app.click('Fechar busca');
+  await app.click('Ajustes');
+  check(await app.has(/Pastas.*Formato.*Contas.*Navegador.*Sistema/i, 5000), 'janela: Ajustes abre');
+  await app.shot('ajustes-dark', 'dark');
+  await app.click('Fechar ajustes');
+  const hist = await until(() => { const h = JSON.parse(readFileSync(join(A.data, 'history.json'), 'utf8')); return h.some((e) => e.title === 'pacote-teste.zip') && h; }, 6000);
+  check(hist, 'janela: histórico gravado em disco');
+}
+
+/* ---------- conversões pelo caminho real (run-job), até 3 ao mesmo tempo como no app ---------- */
+async function testConversions(app, A) {
+  const yt = 'https://www.youtube.com/watch?v=jNQXAC9IVRw';
+  const cases = [
+    ['M4A', `${base}/h264.html`, { format: 'm4a' }, { audio: 'aac' }],
+    ['Opus', `${base}/h264.html`, { format: 'opus' }, { audio: 'opus' }],
+    ['MP3', `${base}/h264.html`, { format: 'mp3', bitrate: 192 }, { audio: 'mp3' }],
+    ['vídeo copiado', `${base}/h264.html`, { format: 'video' }, { video: 'h264', audio: 'aac' }],
+    ['VP9 → H.264 (WhatsApp)', `${base}/vp9.html`, { format: 'video', compat: true }, { video: 'h264', audio: 'aac' }],
+    ['YouTube vídeo (junta vídeo e áudio)', yt, { format: 'video' }, { video: 'h264', audio: 'aac' }],
+    ['YouTube M4A com capa', yt, { format: 'm4a' }, { audio: 'aac', cover: true }],
+  ];
+  const run = async ([name, url, opt, want], i) => {
+    const id = 9000 + i;
+    const folder = join(A.downloads, `c${i}`);
+    mkdirSync(folder);
+    const req = { id, uid: `teste-conv-${id}`, key: `teste:${id}`, url, folder, bitrate: 256, maxHeight: null, compat: false, title: null, ...opt };
+    const r = JSON.parse((await app.ev(`(async () => JSON.stringify(await window.yta.run(${JSON.stringify(req)})))()`, 120000)) || '{"error":"sem resposta"}');
+    const made = readdirSync(folder)[0];
+    if (!r.ok || !made) return check(false, `conversão ${name}: ${r.error || 'sem arquivo'}`);
+    const info = await new Promise((res) => execFile(ffmpeg, ['-hide_banner', '-i', join(folder, made)], (_e, _o, err) => res(String(err))));
+    const got = { video: /Video: (\w+)/.exec(info)?.[1], audio: /Audio: (\w+)/.exec(info)?.[1], cover: /attached pic/.test(info) };
+    check(Object.entries(want).every(([k, v]) => got[k] === v), `conversão ${name}: ${made} → ${[got.video, got.audio].filter(Boolean).join(' + ')}${got.cover ? ' (capa)' : ''}`);
+  };
+  const queue = cases.map((c, i) => [c, i]);
+  await Promise.all([0, 1, 2].map(async () => { for (let q; (q = queue.shift()); ) await run(...q); }));
+}
+
+/* ---------- atualizador ---------- */
+async function testUpdater() {
+  startApp('B', 9616, { YTA_UPDATE_URL: 'http://127.0.0.1:8897/' });
+  const w = await connect(9616, mainPage);
+  const t = await w.has(/Nova versão do YTA.*9\.9\.9/, 60000);
+  check(t && /Novidade de teste/.test(t), 'atualizador: detecta, baixa e abre a tela com as notas');
+  await w.click('Depois');
+  check(await until(async () => !(await w.ev(`Boolean(document.querySelector('[role=dialog]'))`)), 4000), 'atualizador: "Depois" fecha');
+  await w.click('Versão 9.9.9 pronta');
+  check(await until(() => w.ev(`Boolean(document.querySelector('[role=dialog]'))`), 4000), 'atualizador: o aviso reabre a tela');
+  check(w.errors.length === 0, `atualizador: sem erros de script ${w.errors[0] || ''}`);
+}
+
+/* ---------- extensão ---------- */
+async function testExtension(app, A) {
+  const ext = join(T, 'ext');
+  cpSync(join(repo, 'extension'), ext, { recursive: true });
+  const bg = readFileSync(join(ext, 'background.js'), 'utf8');
+  const real3 = 'const PORTS = [47821, 47822, 47823];';
+  if (!bg.includes(real3)) throw new Error('PORTS da extensão mudou');
+  writeFileSync(join(ext, 'background.js'), bg.replace(real3, 'const PORTS = [47831];')); // só o app A
+  const prof = join(T, 'edge');
+  const edl = join(T, 'edge-dl');
+  mkdirSync(edl);
+  mkdirSync(join(prof, 'Default'), { recursive: true });
+  writeFileSync(join(prof, 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: edl, prompt_for_download: false }, profile: { default_content_setting_values: { automatic_downloads: 1 } } }));
+  spawn(edgeExe, [`--user-data-dir=${prof}`, `--load-extension=${ext}`, ...UNTHROTTLED, '--disable-features=DisableLoadExtensionCommandLineSwitch,CalculateNativeWinOcclusion', '--remote-debugging-port=9626', '--no-first-run', '--no-default-browser-check', '--window-size=1000,800', '--window-position=-2600,0', `${base}/dois.html`], { stdio: 'ignore' });
+  const tab = await connect(9626, (t) => t.type === 'page' && t.url.includes('/dois.html'));
+  const id = 'eehgfpphodgneiebkbdffnjneljodbke';
+  check(await until(() => app.ev(`(async () => (await window.yta.appPrefs()).extension.connected)()`), 20000), 'extensão: carregou e o app a vê conectada');
+  // Popup numa janela própria (aba de fundo pausaria a página do vídeo).
+  const v = await (await fetch('http://127.0.0.1:9626/json/version')).json();
+  const bws = new WebSocket(v.webSocketDebuggerUrl);
+  await new Promise((r) => bws.addEventListener('open', r));
+  bws.send(JSON.stringify({ id: 1, method: 'Target.createTarget', params: { url: `chrome-extension://${id}/popup.html`, newWindow: true, background: true, left: -2600, top: 0 } }));
+  const pop = await connect(9626, (t) => t.url.includes('/popup.html'));
+  await pop.cdp('Emulation.setDeviceMetricsOverride', { width: 300, height: 330, deviceScaleFactor: 1, mobile: false });
+  const action = () => pop.ev(`(async () => (await chrome.action.getTitle({})) + '[' + (await chrome.action.getBadgeText({})) + ']')()`);
+
+  await tab.cdp('Page.reload');
+  await until(() => tab.ev(`Boolean(document.querySelector('yta-overlay')) && document.readyState === 'complete'`), 15000);
+  const mouse = (type, x, y) => tab.cdp('Input.dispatchMouseEvent', { type, x, y, ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }) });
+  const click = async ({ x, y }) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); };
+  const pill = () => tab.ev(`(() => { const h = document.querySelector('yta-overlay'); if (!h || h.style.display === 'none') return null; const at = (s) => { const r = h.shadowRoot.querySelector(s).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width }; }; return { text: h.shadowRoot.querySelector('.main').innerText.replace(/\\s+/g, ' ').trim(), main: at('.main'), arrow: at('.arrow'), x: at('.x') }; })()`);
+  const hover = async (el) => {
+    const c = await tab.ev(`(() => { const r = document.getElementById('${el}').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await mouse('mouseMoved', c.x - 9, c.y - 5);
+    await sleep(80); // um quadro entre os dois movimentos
+    await mouse('mouseMoved', c.x, c.y);
+  };
+  const shows = (el, ms = 8000) => until(async () => { await hover(el); await sleep(80); return pill(); }, ms);
+  /** Some e continua sumida: precisa observar por um intervalo, não há evento que prove a ausência. */
+  const staysHidden = async (el) => { for (let i = 0; i < 8; i++) { await hover(el); await sleep(120); if (await pill()) return false; } return true; };
+
+  let p = await shows('v1');
+  check(/^Baixar M4A/.test(p?.text || '') && p.x.w > 0, `extensão: pílula no vídeo ("${p?.text}") com ×`);
+  await click(p.arrow);
+  const menu = await until(() => tab.ev(`(() => { const m = document.querySelector('yta-overlay').shadowRoot.querySelector('.menu'); return !m.hidden && !/Carregando/.test(m.innerText) && m.innerText.replace(/\\n+/g, ' ') })()`), 40000);
+  check(/M4A.*Opus.*MP3.*Melhor.*WhatsApp.*Não mostrar em/.test(menu || ''), 'extensão: menu completo');
+  await click(p.arrow);
+  await click((await shows('v1')).x);
+  check(await staysHidden('v1'), 'extensão: × esconde neste vídeo');
+  p = await shows('v2');
+  check(p, 'extensão: o outro vídeo continua com a pílula');
+  await click(p.main);
+  const seen = [];
+  const end = await until(async () => { const q = (await pill()) || (await shows('v2', 1000)); if (q && seen.at(-1) !== q.text) seen.push(q.text); return /Salvo|Falhou|fechado/.test(q?.text || '') && q; }, 90000, 100);
+  check(/^Salvo/.test(end?.text || ''), `extensão: download pela pílula (${[...new Set(seen.map((s) => s.replace(/\d+%/, 'N%')))].join(' → ')})`);
+
+  // acelerador: captura → "Baixar arquivo" → andamento → concluído
+  const big1 = () => tab.ev(`document.getElementById('big').click(); 1`);
+  await big1();
+  const ask = await connect(9615, (t) => t.url.endsWith('#ask'), 25000);
+  check(await ask.has(/Salvar em.*Baixar/, 8000), 'acelerador: abre "Baixar arquivo"');
+  await ask.ev(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Baixar')?.click(); 1`, 1500);
+  const file = join(A.downloads, 'grande.bin');
+  check(await until(() => existsSync(file) && sha(readFileSync(file)) === sha(big), 40000), 'acelerador: arquivo íntegro (SHA-256)');
+
+  // popup e chave geral
+  check(await pop.has(/Conectado.*Downloads do navegador/i, 8000), 'popup: conectado');
+  check((await pop.ev('Math.ceil(document.body.getBoundingClientRect().height)')) <= 400, 'popup: compacto');
+  await pop.shot('popup-dark', 'dark');
+  await pop.ev(`document.getElementById('enabled').click(); 1`);
+  check(await until(async () => (await action()) === 'YTA · desligado[]', 5000), 'chave geral: ícone apagado');
+  check(await staysHidden('v2'), 'chave geral desligada: sem pílula');
+  await big1();
+  check(await until(() => readdirSync(edl).some((f) => f === 'grande.bin'), 30000), 'chave geral desligada: o navegador baixa sozinho');
+  await pop.ev(`document.getElementById('enabled').click(); 1`);
+  check(await shows('v2'), 'chave geral religada: a pílula volta');
+
+  // app fechado: ponto no ícone
+  await new Promise((r) => execFile('taskkill', ['/PID', String(A.p.pid), '/T', '/F'], r));
+  check(await until(async () => (await action()) === 'YTA · o app está fechado[ ]', 15000), 'app fechado: ponto no ícone');
+  check(await pop.has(/YTA fechado/, 5000), 'app fechado: popup avisa');
+  check(tab.errors.length + pop.errors.length === 0, `extensão: sem erros de script ${tab.errors[0] || pop.errors[0] || ''}`);
+}
+
+/* ---------- roteiro ---------- */
+try {
+  const A = startApp('A', 9615);
+  const app = await connect(9615, mainPage);
+  const ping = await until(async () => (await fetch('http://127.0.0.1:47831/ping', { headers: { 'X-YTA': '1' } })).json(), 20000);
+  if (ping?.app !== 'YTA') throw new Error('o YTA de teste não respondeu na 47831: parado para não falar com o do usuário');
+  await app.has(/Cole um link/, 15000);
+  const guard = (name, p) => p.catch((e) => check(false, `${name}: ${e.message}`));
+  await Promise.all([guard('janela', testWindow(app, A)), guard('conversões', testConversions(app, A)), guard('atualizador', testUpdater())]);
+  check(app.errors.length === 0, `janela: sem erros de script ${app.errors[0] || ''}`);
+  await guard('extensão', testExtension(app, A));
+} catch (e) {
+  check(false, e.stack);
+} finally {
+  try {
+    const v = await (await fetch('http://127.0.0.1:9626/json/version')).json();
+    const ws = new WebSocket(v.webSocketDebuggerUrl);
+    await new Promise((r) => ws.addEventListener('open', r));
+    ws.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
+    await until(async () => !(await fetch('http://127.0.0.1:9626/json').then(() => true, () => false)), 8000);
+  } catch {}
+  await Promise.all(procs.map((p) => new Promise((r) => execFile('taskkill', ['/PID', String(p.pid), '/T', '/F'], r))));
+  web.closeAllConnections(); web.close(); feed.closeAllConnections(); feed.close();
+  const after = real();
+  for (const k of Object.keys(before)) check(before[k] === after[k], `seu YTA intocado: ${k}`);
+  rmSync(join(process.env.LOCALAPPDATA, 'yta-updater-test'), { recursive: true, force: true });
+  try { rmSync(T, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { console.log('aviso: ficou', T); }
+  console.log(failures ? `HOUVE ${failures} FALHA(S)` : 'TUDO OK');
+  process.exit(failures ? 1 : 0);
+}

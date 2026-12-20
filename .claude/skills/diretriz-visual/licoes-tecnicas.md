@@ -186,3 +186,9 @@ foco, tipografia ou fazer codemod.
     (`--window-position=-2600,0`), sem trazer para frente quando há uma aba só; para entender uma
     falha intermitente, gravar o rastro num atributo do elemento (`host.dataset.dbg`), que a página
     lê, em vez de confiar no console do script da extensão.
+49. **`%APPDATA%` virtualizado (dez/2026):** rodando de dentro de um app empacotado (MSIX, como o do
+    Claude), arquivos já gravados dali em `%APPDATA%\yta` aparecem como uma cópia congelada, não os do
+    YTA instalado — pareceu que o yt-dlp não se atualizava havia um mês, e estava em dia. Ler o estado
+    real por `\\localhost\C$\Users\<usuário>\AppData\…`.
+50. **Testes no repositório:** `npm test` (`scripts/test.mjs`). Em pasta temporária eles sumiram duas
+    vezes com a limpeza do sistema.
