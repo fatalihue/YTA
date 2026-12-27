@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Download, FolderOpen, Pause, Play, RotateCw } from 'lucide-react';
 import { Button, Mark } from './ui.jsx';
 import { Thumb } from './DownloadList.jsx';
-import { ACTIVE, bytes, decimal, duration, FORMAT_LABEL, missingText, phaseText, ytThumb } from './labels.js';
+import { ACTIVE, bytes, decimal, duration, FORMAT_LABEL, loginText, missingText, phaseText, ytThumb } from './labels.js';
 
 /*
  * Janelas pequenas do acelerador (como as do IDM, sem o resto):
@@ -169,6 +169,8 @@ function Ask({ data }) {
 function Progress({ data }) {
   const [it, setIt] = useState(data);
   const [dontShow, setDontShow] = useState(false);
+  const [login, setLogin] = useState({}); // a janela de login aberta por "Entrar e tentar de novo"
+  useEffect(() => api.onLoginState((e) => setLogin((s) => ({ ...s, ...e }))), []);
   // O que a janela acumula por conta própria: tamanho de cada parte baixada (vídeo e áudio vêm
   // separados) e o último percentual (pausado). O tempo ativo e o máximo de conexões vêm da fila:
   // a janela demora a abrir, e um download rápido termina antes de ela ver qualquer passo.
@@ -228,6 +230,7 @@ function Progress({ data }) {
   const many = (it.files?.length || 0) > 1;
   const act = (action) => api.itemAction(action);
   const hide = () => api.dialogAnswer({ action: 'close' });
+  const entering = it.needsLogin && loginText(login);
   const doneLabel = it.missing ? 'Incompleto' : 'Concluído';
   const title =
     it.phase === 'done' ? `${doneLabel} · ${name}` : it.phase === 'error' ? `Falhou · ${name}` : it.phase === 'paused' ? `Pausado · ${name}` : `${Math.floor(percent || 0)}% · ${name}`;
@@ -284,8 +287,8 @@ function Progress({ data }) {
           />
         </div>
         {it.phase === 'error' ? (
-          <p className="text-minor text-danger-fg" role="alert">
-            {it.error || 'O download falhou.'}
+          <p className={`text-minor ${entering ? 'text-text-secondary' : 'text-danger-fg'}`} role="alert">
+            {entering || it.error || 'O download falhou.'}
           </p>
         ) : (
           <div className="grid grid-cols-[3fr_2fr_2fr_2fr] gap-3">
@@ -340,10 +343,16 @@ function Progress({ data }) {
             <Button variant="ghost" onClick={hide}>
               Fechar
             </Button>
-            <Button variant="primary" onClick={() => act('retry')}>
-              <RotateCw size={16} aria-hidden />
-              Tentar de novo
-            </Button>
+            {it.needsLogin ? (
+              <Button variant="primary" disabled={Boolean(entering)} onClick={() => act('login')}>
+                Entrar e tentar de novo
+              </Button>
+            ) : (
+              <Button variant="primary" onClick={() => act('retry')}>
+                <RotateCw size={16} aria-hidden />
+                Tentar de novo
+              </Button>
+            )}
           </>
         ) : (
           <>

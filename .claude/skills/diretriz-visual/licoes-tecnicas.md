@@ -251,3 +251,12 @@ foco, tipografia ou fazer codemod.
     passava porque a pílula ainda mostrava o "Salvo" de antes. Para olhar o processo principal de fora:
     `--inspect` e `createRequire` com o caminho do `main.cjs` — `process.mainModule` é o app padrão do
     Electron, e os módulos vindos dele são outras instâncias.
+65. **Se o login do Instagram ainda vale, quem diz é a página, não a API (dez/2026):** a API de item dá o
+    mesmo 401 (`require_login`, "Please wait a few minutes…") a quem está sem login e a quem pediu demais.
+    Já ao abrir qualquer página com uma sessão encerrada, a primeira resposta (302, 0,2 s) apaga o
+    `sessionid`: basta ler os cookies do perfil depois que a página responde. Reproduz-se sem conta: perfil
+    novo e um `sessionid` inventado por `Storage.setCookies`. Com a sessão boa, a API sem o cabeçalho
+    `Sec-Fetch-Site: same-origin` responde 200 com a página do site: "não veio JSON" não é falta de login.
+66. **Trocar o que o processo principal usa, num teste:** `electron -r arquivo.cjs <pasta>` roda antes do app.
+    Depois não adianta: o `main.cjs` desestrutura `spawn` ao carregar. É assim que `test-login.cjs` põe um
+    Instagram e um navegador de mentira no lugar dos de verdade.

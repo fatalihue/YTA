@@ -6,7 +6,7 @@ import { Banner, BatchCard, ClipChip, LinkBar, PreviewCard } from './Compose.jsx
 import { DownloadList } from './DownloadList.jsx';
 import { Settings } from './Settings.jsx';
 import { UpdateDialog } from './UpdateDialog.jsx';
-import { ACTIVE, PENDING, extensionStatus, setPlaces, siteLabel } from './labels.js';
+import { ACTIVE, PENDING, extensionStatus, loginText, setPlaces, siteLabel } from './labels.js';
 
 const api = window.yta;
 
@@ -203,7 +203,10 @@ export default function App() {
       setLoggedIn(r.loggedIn);
       setLoginState((s) => ({ ...s, browser: r.browser, sites: r.sites || {} }));
     });
-    const offLogin = api.onLoginState((e) => setLoginState((s) => ({ ...s, state: e.state, browser: e.browser || s.browser })));
+    const offLogin = api.onLoginState(({ loggedIn: on, ...e }) => {
+      setLoginState((s) => ({ ...s, ...e }));
+      if (on != null) setLoggedIn(on); // um site encerrou o login
+    });
     const offTool = api.onToolStatus(setTool);
     refreshPrefs();
     const offPrefs = api.onPrefsChanged(refreshPrefs);
@@ -305,7 +308,7 @@ export default function App() {
         list.map((it) => ({
           id: it.id, url: it.url, title: it.title, format: it.format, kind: it.kind, phase: it.phase,
           part: it.progress?.part || null, percent: it.progress?.percent ?? null,
-          copy: it.progress?.copy ?? null, file: it.file || null, error: it.error || null,
+          copy: it.progress?.copy ?? null, file: it.file || null, error: it.error || null, needsLogin: Boolean(it.needsLogin),
           // Para a janela de andamento (electron/main.cjs > progressUpdate) e o popup da extensão.
           done: it.progress?.done ?? null, size: it.progress?.size ?? null, speed: it.progress?.speed ?? null,
           eta: it.progress?.eta ?? null, conns: it.progress?.conns ?? null, height: it.height || null,
@@ -696,7 +699,7 @@ export default function App() {
   const retry = (item) =>
     patch(item.id, { phase: item.kind === 'playlist' ? 'listing' : 'queued', progress: {}, error: null, needsLogin: false, finishedAt: null, activeMs: 0, peakConns: 0 });
 
-  /** url: site de um item que pediu login (abre numa aba a mais na janela de login). */
+  /** url: o item que pediu login (a janela abre no site dele). */
   async function login(url) {
     setLoginState((s) => ({ ...s, error: '' }));
     const r = await api.login(url);
@@ -711,9 +714,12 @@ export default function App() {
   }
   // Item recusado por falta de login: entra e, se deu certo, tenta de novo.
   async function loginAndRetry(item) {
-    const known = YOUTUBE.test(item.url) || INSTAGRAM.test(item.url);
-    const r = await login(item.url);
-    if (r.extraOk || (known && r.loggedIn)) retry(item);
+    const site = YOUTUBE.test(item.url) ? 'youtube' : INSTAGRAM.test(item.url) ? 'instagram' : null;
+    const now = await api.loginStatus(); // já entrou por outro item, ou pelos Ajustes: só tenta de novo
+    const r = now.sites[site] ? now : await login(item.url);
+    // Dois cliques esperam o mesmo login: só o primeiro põe o item de volta na fila.
+    const waiting = itemsRef.current.find((it) => it.id === item.id)?.phase === 'error';
+    if (waiting && (r.extraOk || r.sites?.[site])) retry(item);
   }
   // Falha guarda os pedaços para "Tentar de novo"; tirar da lista os apaga.
   const dropWork = (it) => it.phase === 'error' && it.uid && api.discardWork(it.uid);
@@ -737,7 +743,7 @@ export default function App() {
   }
   // Botões da janela de andamento chegam aqui (a fila é desta janela).
   const itemActions = useRef({});
-  itemActions.current = { pause: pauseItem, resume, cancel, retry };
+  itemActions.current = { pause: pauseItem, resume, cancel, retry, login: loginAndRetry };
   useEffect(
     () =>
       api.onItemAction(({ id, action }) => {
@@ -840,11 +846,9 @@ export default function App() {
       ? { tone: 'busy', text: 'Instalando o yt-dlp (só na primeira vez)…' }
       : tool.state === 'error'
         ? { tone: 'danger', text: 'Não foi possível baixar o yt-dlp.', actions: [{ label: 'Tentar de novo', run: () => api.retryTool() }] }
-        : !settingsOpen && loginState.state === 'waiting'
-          ? { tone: 'busy', text: `Entre nas contas na janela do ${loginState.browser || 'navegador'} e feche-a ao terminar.` }
-          : !settingsOpen && loginState.state === 'checking'
-            ? { tone: 'busy', text: 'Verificando o login…' }
-            : null;
+        : !settingsOpen && loginText(loginState)
+          ? { tone: 'busy', text: loginText(loginState) }
+          : null;
   const dismissible = notice && {
     ...notice,
     actions: (notice.actions || []).map((a) => ({ ...a, run: () => { setNotice(null); a.run(); } })),

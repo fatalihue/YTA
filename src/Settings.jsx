@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button, SegmentedControl, Switch } from './ui.jsx';
-import { dayLabel, extensionStatus, timeLabel } from './labels.js';
+import { dayLabel, extensionStatus, loginText, timeLabel } from './labels.js';
 
 const api = window.yta;
 
@@ -50,7 +50,7 @@ export function Settings({
   }, []);
 
   const sites = login.sites || {};
-  const busyLogin = login.state === 'waiting' || login.state === 'checking';
+  const busyLogin = loginText(login);
   const capture = prefs?.capture ?? true;
   const ext = extensionStatus(prefs?.extension);
   const autostart = prefs?.autostart;
@@ -94,9 +94,7 @@ export function Settings({
             {busyLogin ? (
               <p className="flex items-center gap-1.5 text-minor text-text-secondary" aria-live="polite">
                 <Loader2 size={12} aria-hidden className="shrink-0 motion-ok:animate-spin" />
-                {login.state === 'waiting'
-                  ? `Entre nas contas na janela do ${login.browser || 'navegador'} e feche-a ao terminar.`
-                  : 'Verificando o login…'}
+                {busyLogin}
               </p>
             ) : (
               <div className="flex items-center gap-1">

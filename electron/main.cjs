@@ -679,11 +679,11 @@ async function runJob({ id, uid, key, prefix, url, folder, format, bitrate, maxH
     let withLogin = false; // o login só entra quando o site exige
     let source = url; // a página; o arquivo de vídeo detectado pela extensão é o plano B
     let usedMedia = false;
-    let igItems = null; // Instagram: o que o yt-dlp não conseguiu (ver instagramMedia)
+    let igItems = null; // Instagram: o que o yt-dlp não conseguiu (ver instagramMedia); [] = já buscou e não achou
     const site = siteOf(url);
     for (let attempt = 1; ; attempt++) {
       try {
-        fetched = igItems
+        fetched = igItems?.length
           ? await fetchInstagramItems(job, id, igItems, workDir, format, maxHeight)
           : await fetchStreams(job, id, source, workDir, format, maxHeight, withLogin, usedMedia ? referer || url : null, null, job.skipMissing);
         break;
@@ -699,10 +699,9 @@ async function runJob({ id, uid, key, prefix, url, folder, format, bitrate, maxH
         if (!igItems && site === 'instagram' && isLoggedIn(site) && (err.needsLogin || /no video formats|no video in this post/i.test(err.stderr || ''))) {
           // Story, destaque, carrossel com foto ou foto: o YTA busca direto, com o login dele.
           send('job-event', { id, type: 'retry', browser: true });
-          const items = pickInstagramItems(await instagramMedia(url).catch(() => []), format);
+          igItems = pickInstagramItems(await instagramMedia(url).catch(unlessLogin([])), format);
           if (job.cancelled) throw new Cancelled();
-          if (items.length) {
-            igItems = items;
+          if (igItems.length) {
             attempt--;
             continue;
           }
@@ -762,7 +761,7 @@ async function runJob({ id, uid, key, prefix, url, folder, format, bitrate, maxH
     return { ok: true, file: files[0], files, missing };
   } catch (err) {
     if (out) fs.rmSync(`${out}.part`, { force: true });
-    if (err instanceof Cancelled) return { ok: false, cancelled: true };
+    if (err instanceof Cancelled || job.cancelled) return { ok: false, cancelled: true };
     // Internet ou destino: guarda o que veio; "Tentar de novo" continua dali ("Tirar da lista" apaga).
     if (err.retryable || err.keep) job.keepPartial = true;
     if (err.loginKind === 'refused') return { ok: false, error: 'O site recusou mesmo com login. Tente mais tarde.' };
@@ -1173,7 +1172,7 @@ ipcMain.on('progress-ready', (e) => {
 // Botões da janela de andamento: quem manda na fila é a janela principal.
 ipcMain.handle('item-action', (e, action) => {
   const id = [...progressWins].find(([, entry]) => entry.w && !entry.w.isDestroyed() && entry.w.webContents.id === e.sender.id)?.[0];
-  if (id === undefined || !['pause', 'resume', 'cancel', 'retry'].includes(action)) return;
+  if (id === undefined || !['pause', 'resume', 'cancel', 'retry', 'login'].includes(action)) return;
   win?.webContents.send('item-action', { id, action });
 });
 
@@ -1495,15 +1494,16 @@ function askVideo(url) {
  */
 const loginProfile = path.join(app.getPath('userData'), 'login-browser');
 const loginInfoFile = path.join(app.getPath('userData'), 'login.json');
-// Uma aba por site; o usuário entra nos que quiser.
-const LOGIN_URLS = [
-  'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F',
-  'https://www.instagram.com/accounts/login/',
-];
-// Cookies que só existem com a conta conectada, por site.
+// Por site: a página de entrar, os cookies que só existem com a conta conectada e a que os renova.
 const SITES = {
-  youtube: { domain: /(^|\.)youtube\.com$/, cookies: ['LOGIN_INFO', 'SAPISID', '__Secure-3PSID'], visit: 'https://www.youtube.com/' },
-  instagram: { domain: /(^|\.)instagram\.com$/, cookies: ['sessionid'], visit: null },
+  youtube: {
+    name: 'YouTube',
+    login: 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F',
+    domain: /(^|\.)youtube\.com$/,
+    cookies: ['LOGIN_INFO', 'SAPISID', '__Secure-3PSID'],
+    visit: 'https://www.youtube.com/',
+  },
+  instagram: { name: 'Instagram', login: 'https://www.instagram.com/accounts/login/', domain: /(^|\.)instagram\.com$/, cookies: ['sessionid'], visit: null },
 };
 
 function findBrowser() {
@@ -1540,6 +1540,28 @@ function isLoggedIn(site) {
   return site ? Boolean(info.sites?.[site]) : Object.values(info.sites || {}).some(Boolean);
 }
 
+/** Estado do login para a janela principal e as de andamento ("Entrar" também está nelas). */
+function sendLogin(state) {
+  for (const w of [win, ...[...progressWins.values()].map((entry) => entry.w)]) {
+    if (w && !w.isDestroyed()) w.webContents.send('login-state', state);
+  }
+}
+/** O site encerrou o login: os Ajustes param de dizer "Conectado" e o item oferece entrar de novo. */
+function loginExpired(site) {
+  const info = loginInfo();
+  if (info?.sites[site]) {
+    info.sites[site] = false;
+    fs.writeFileSync(loginInfoFile, JSON.stringify(info));
+    sendLogin({ sites: info.sites, loggedIn: isLoggedIn() });
+  }
+  return Object.assign(new Error(`O login do ${SITES[site].name} expirou. Entre de novo.`), { loginKind: 'required' });
+}
+/** Para `.catch`: qualquer falha vira `fallback`, menos a do login (essa é o motivo a mostrar). */
+const unlessLogin = (fallback) => (err) => {
+  if (err.loginKind) throw err;
+  return fallback;
+};
+
 /** Cookies do domínio do site (para "outros sites": qualquer cookie dele conta como sessão). */
 const hasDomainCookies = (cookies, site) =>
   cookies.some((c) => c.domain.replace(/^\./, '') === site || c.domain.replace(/^\./, '').endsWith(`.${site}`));
@@ -1555,7 +1577,8 @@ function readBrowserCookies(exe, { visit = null } = {}) {
       await sleep(3500);
     }
     const res = await call('Storage.getCookies');
-    return res.result?.cookies || [];
+    if (!res.result) throw new Error('O navegador do login não respondeu.'); // sem resposta não é "sem login"
+    return res.result.cookies;
   });
 }
 
@@ -1621,6 +1644,8 @@ async function withLoginBrowser(exe, fn) {
  * Destaque e "todos os stories da conta": a lista vem embutida na página, no navegador do YTA,
  * que é também o plano B do story que a API recuse (compartilhado, com o passe ?dlrf=…). O YTA não
  * clica em "Ver story". Os arquivos têm endereço assinado e baixam sem cookies.
+ * A página também diz se o login ainda vale: com ele encerrado, o Instagram apaga o cookie da sessão
+ * já na primeira resposta (0,2 s). A recusa da API não prova nada: ela responde o mesmo a quem pediu demais.
  */
 function instagramTarget(url) {
   let m;
@@ -1670,6 +1695,7 @@ async function instagramApi(pk) {
       'X-CSRFToken': rows.find((c) => c[5] === 'csrftoken')?.[6] || '',
       'X-IG-App-ID': '936619743392459',
       'X-Requested-With': 'XMLHttpRequest',
+      'Sec-Fetch-Site': 'same-origin', // sem ele, vem a página do site em vez do JSON
       Referer: 'https://www.instagram.com/',
     },
     signal: AbortSignal.timeout(20_000),
@@ -1678,8 +1704,9 @@ async function instagramApi(pk) {
   return json.items?.[0] || null;
 }
 
-/** Roda na página: os itens do alvo, nos JSON embutidos. Nada se o vídeo ainda não veio. */
+/** Roda na página: os itens do alvo, nos JSON embutidos. null = não estão lá; false = o Instagram ainda não respondeu. */
 const INSTAGRAM_PAGE_JS = (target) => `(() => {
+  if (!location.hostname.endsWith('instagram.com')) return false;
   const t = ${JSON.stringify(target)};
   const scripts = [...document.querySelectorAll('script[type="application/json"]')].filter((s) => s.textContent.includes('image_versions2'));
   let found = null;
@@ -1705,18 +1732,28 @@ const INSTAGRAM_PAGE_JS = (target) => `(() => {
 function instagramFromBrowser(url, target) {
   const exe = loginInfo()?.exe || findBrowser()?.exe;
   if (!exe || !fs.existsSync(exe)) return Promise.resolve(null);
-  const run = browserBusy.then(() =>
-    withLoginBrowser(exe, async (call) => {
-      const tab = await call('Target.createTarget', { url });
-      const att = await call('Target.attachToTarget', { targetId: tab.result.targetId, flatten: true });
-      for (let i = 0; i < 30; i++) {
-        await sleep(500); // a página carrega; os dados vêm no próprio HTML
-        const r = await call('Runtime.evaluate', { expression: INSTAGRAM_PAGE_JS(target), returnByValue: true }, att.result.sessionId);
-        if (Array.isArray(r.result?.result?.value)) return r.result.result.value;
-      }
-      return null;
-    }),
-  );
+  const run = browserBusy
+    .then(() =>
+      withLoginBrowser(exe, async (call) => {
+        const tab = await call('Target.createTarget', { url });
+        const att = await call('Target.attachToTarget', { targetId: tab.result.targetId, flatten: true });
+        for (let i = 0; i < 30; i++) {
+          await sleep(500); // a página carrega; os dados vêm no próprio HTML
+          const r = await call('Runtime.evaluate', { expression: INSTAGRAM_PAGE_JS(target), returnByValue: true }, att.result.sessionId);
+          const found = r.result?.result?.value;
+          if (Array.isArray(found)) return found;
+          if (found !== null) continue;
+          const jar = await call('Storage.getCookies');
+          if (jar.result && !hasLogin(jar.result.cookies, 'instagram')) return 'sem login'; // e fecha direito: o perfil grava
+          if (target.code) return null; // post: a página não traz o item de forma confiável
+        }
+        return null;
+      }),
+    )
+    .then((found) => {
+      if (found === 'sem login') throw loginExpired('instagram');
+      return found;
+    });
   browserBusy = run.catch(() => {});
   return run;
 }
@@ -1727,11 +1764,10 @@ async function instagramMedia(url) {
   if (!target) return [];
   const pk = target.pk || (target.code && shortcodeToId(target.code));
   if (pk) {
-    await freshCookies('instagram').catch(() => {}); // sem renovar, tenta com os que há
+    await freshCookies('instagram').catch(unlessLogin(null)); // sem renovar, tenta com os que há
     const raw = await instagramApi(pk).catch(() => null);
     const items = raw ? instagramItems(raw, target.user, Boolean(target.code)) : [];
     if (items.length) return items;
-    if (target.code) return []; // post: a página não traz o item de forma confiável
   }
   const raws = await instagramFromBrowser(url, target);
   return (raws || []).flatMap((raw) => instagramItems(raw, target.user, false));
@@ -1823,9 +1859,7 @@ function freshCookies(site) {
     const exe = loginInfo()?.exe || findBrowser()?.exe;
     if (!exe || !fs.existsSync(exe)) throw new Error('O navegador do login não foi encontrado. Entre de novo.');
     const cookies = await readBrowserCookies(exe, { visit: SITES[site]?.visit || null });
-    if (SITES[site] && !hasLogin(cookies, site)) {
-      throw Object.assign(new Error(`O login do ${site === 'instagram' ? 'Instagram' : 'YouTube'} expirou. Entre de novo.`), { loginKind: 'required' });
-    }
+    if (SITES[site] && !hasLogin(cookies, site)) throw loginExpired(site);
     if (!SITES[site] && !hasDomainCookies(cookies, site)) {
       throw Object.assign(new Error(`Este site exige login. Entre na sua conta de ${site} pelo YTA e tente de novo.`), { loginKind: 'required' });
     }
@@ -1840,13 +1874,16 @@ function freshCookies(site) {
 }
 
 let loginRun = null;
-/** extraUrl: site de um item que pediu login (abre numa aba a mais, além de YouTube e Instagram). */
-function openLogin(extraUrl) {
+/** itemUrl: o item que pediu login; abre só o site dele. Sem item (Ajustes), uma aba por site. */
+function openLogin(itemUrl) {
   if (loginRun) return loginRun;
   loginRun = (async () => {
     const browser = findBrowser();
     if (!browser) return { loggedIn: isLoggedIn(), error: 'Nenhum Chrome ou Edge encontrado.' };
-    send('login-state', { state: 'waiting', browser: browser.name });
+    const site = itemUrl ? siteOf(itemUrl) : null;
+    const pages = site ? [SITES[site]?.login || new URL(itemUrl).origin] : Object.values(SITES).map((s) => s.login);
+    sendLogin({ state: 'waiting', browser: browser.name });
+    await browserBusy; // com o perfil aberto pelo navegador escondido, a janela abriria dentro dele, invisível
     // Janela normal do navegador, perfil só do YTA. Termina quando o usuário fecha a janela.
     await new Promise((resolve) => {
       const child = spawn(browser.exe, [
@@ -1854,27 +1891,26 @@ function openLogin(extraUrl) {
         '--no-first-run',
         '--no-default-browser-check',
         '--new-window',
-        ...LOGIN_URLS,
-        ...(extraUrl && !SITES[siteOf(extraUrl)] ? [new URL(extraUrl).origin] : []),
+        ...pages,
       ]);
       child.once('exit', resolve);
       child.once('error', resolve);
     });
-    send('login-state', { state: 'checking', browser: browser.name });
+    sendLogin({ state: 'checking', browser: browser.name });
     await sleep(1000); // o navegador termina de gravar o perfil
     const cookies = await readBrowserCookies(browser.exe);
     const sites = loggedSites(cookies);
-    const extraOk = extraUrl && !SITES[siteOf(extraUrl)] && hasDomainCookies(cookies, siteOf(extraUrl));
+    const extraOk = site && !SITES[site] && hasDomainCookies(cookies, site);
     if (!Object.values(sites).some(Boolean) && !extraOk) return { loggedIn: isLoggedIn(), sites: loginInfo()?.sites || {}, error: 'O login não foi concluído.' };
     loginCookies = netscapeCookies(cookies);
-    for (const site of Object.keys(sites)) if (sites[site]) refreshedAt[site] = Date.now();
+    for (const known of Object.keys(sites)) if (sites[known]) refreshedAt[known] = Date.now();
     fs.writeFileSync(loginInfoFile, JSON.stringify({ browser: browser.name, exe: browser.exe, sites }));
     return { loggedIn: true, sites, extraOk: Boolean(extraOk), browser: browser.name };
   })()
     .catch((err) => ({ loggedIn: isLoggedIn(), error: err.message }))
     .finally(() => {
       loginRun = null;
-      send('login-state', { state: 'idle' });
+      sendLogin({ state: 'idle' });
     });
   return loginRun;
 }

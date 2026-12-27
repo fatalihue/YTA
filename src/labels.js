@@ -27,6 +27,10 @@ export const PENDING = ['queued', 'listing', 'paused', ...ACTIVE];
 /** O site não entregou alguns pedaços e o vídeo foi salvo sem eles (runJob, em electron/main.cjs). */
 export const missingText = (n) => (n === 1 ? 'Faltou 1 pedaço' : `Faltaram ${n} pedaços`);
 
+/** A janela de login do YTA está aberta, ou o login está sendo conferido (null = nenhum dos dois). */
+export const loginText = (login) =>
+  login.state === 'waiting' ? `Entre na conta na janela do ${login.browser || 'navegador'} e feche-a ao terminar.` : login.state === 'checking' ? 'Verificando o login…' : null;
+
 /** O que está acontecendo com o item, em palavras (lista e janela de andamento usam as mesmas). */
 export function phaseText(it) {
   const r = it.retry;

@@ -1,7 +1,8 @@
 // Teste completo do YTA: `npm test` (~50 s; precisa de internet e do Edge). Roda num perfil ISOLADO
 // (pastas temporárias, portas 47831+), então o YTA do usuário pode ficar aberto: o estado dele é
-// conferido antes e depois. Em paralelo onde não há dependência: janela + conversões (app A) e
-// atualizador (app B, feed local, nunca instala); depois, a extensão no Edge, fora da tela, com o A.
+// conferido antes e depois. Em paralelo onde não há dependência: janela + conversões (app A),
+// atualizador (app B, feed local, nunca instala) e login (app C, com um Instagram de mentira:
+// test-login.cjs); depois, a extensão no Edge, fora da tela, com o A.
 // Capturas em test-results/. Usa a pasta dist/ como está: rodar depois de `npm run build`.
 import { createServer } from 'node:http';
 import { spawn, execFile, execFileSync } from 'node:child_process';
@@ -67,6 +68,10 @@ const vp9 = gen('vp9.webm', ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cp
 const hls = join(T, 'hls');
 mkdirSync(hls);
 execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '8', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac', '-f', 'hls', '-hls_time', '1', '-hls_list_size', '0', join(hls, 'v.m3u8')]);
+// Vídeo e áudio separados (DASH), como no YouTube: fica no lugar dele quando ele recusa esta rede.
+const dash = join(T, 'dash');
+mkdirSync(dash);
+execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '6', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-f', 'dash', 'separado.mpd'], { cwd: dash }); // com caminho, os pedaços iriam para a pasta atual
 const refused = {}; // caminho → quantas vezes já foi recusado
 const REFUSES = {
   '/hls/instavel/v3.ts': 6, // recusa 6 vezes e volta: tem de sair inteiro
@@ -80,6 +85,7 @@ const big = randomBytes(12 * 1024 * 1024);
 const html = (title, body) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>body{margin:0;padding:24px;background:#222}video{display:block;margin-bottom:16px}</style></head><body>${body}</body></html>`;
 const vid = (id, src) => `<video id="${id}" src="${src}" width="480" height="270" muted></video>`;
 const FILES = { '/h264.mp4': [h264, 'video/mp4'], '/vp9.webm': [vp9, 'video/webm'], '/pacote-teste.zip': [zip, 'application/zip'], '/grande.bin': [big, 'application/octet-stream'] };
+for (const f of readdirSync(dash)) FILES[`/${f}`] = [readFileSync(join(dash, f)), f.endsWith('.mpd') ? 'application/dash+xml' : 'video/mp4'];
 const PAGES = {
   '/h264.html': html('Clipe H264', vid('v', '/h264.mp4')),
   '/vp9.html': html('Clipe VP9', vid('v', '/vp9.webm')),
@@ -173,7 +179,7 @@ async function connect(port, match, ms = 40000) {
 }
 // Janela encoberta: sem isto o Chromium para de desenhar e atrasa os timers dela.
 const UNTHROTTLED = ['--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'];
-function startApp(name, port, env = {}, { prepare, inspect } = {}) {
+function startApp(name, port, env = {}, { prepare, inspect, preload } = {}) {
   const data = join(T, name);
   mkdirSync(join(data, 'bin'), { recursive: true });
   // TEMP próprio: a pasta de trabalho do app (%TEMP%\yta) e a limpeza dela não encostam na do usuário.
@@ -188,18 +194,32 @@ function startApp(name, port, env = {}, { prepare, inspect } = {}) {
   const downloads = join(T, `${name}-downloads`);
   mkdirSync(downloads);
   prepare?.({ data, downloads, work: join(temp, 'yta') });
-  const p = spawn(electron, [...(inspect ? [`--inspect=${inspect}`] : []), repo, `--remote-debugging-port=${port}`, ...UNTHROTTLED], { stdio: 'ignore', env: { ...process.env, TEMP: temp, TMP: temp, YTA_TEST_USERDATA: data, YTA_TEST_DOWNLOADS: downloads, ...env } });
+  const p = spawn(electron, [...(inspect ? [`--inspect=${inspect}`] : []), ...(preload ? ['-r', preload] : []), repo, `--remote-debugging-port=${port}`, ...UNTHROTTLED], { stdio: 'ignore', env: { ...process.env, TEMP: temp, TMP: temp, YTA_TEST_USERDATA: data, YTA_TEST_DOWNLOADS: downloads, ...env } });
   procs.push(p);
   return { p, data, downloads, work: join(temp, 'yta') };
 }
 const mainPage = (t) => t.type === 'page' && t.url.endsWith('index.html');
+/**
+ * O YouTube às vezes recusa a rede inteira sem login ("confirm you're not a bot"), e aí o teste não diz nada
+ * sobre o app. Quem confere é o yt-dlp sozinho, fora dele: só com essa recusa entra o vídeo local, com aviso.
+ */
+function youtubeOrLocal({ data }) {
+  const real = { name: 'YouTube', url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw', title: 'Me at the zoo', cover: true };
+  const ytdlp = join(data, 'bin', 'yt-dlp.exe');
+  if (!existsSync(ytdlp)) return real;
+  return new Promise((done) => execFile(ytdlp, ['--simulate', '--no-playlist', real.url], { windowsHide: true, timeout: 30000 }, (_e, _o, err) => {
+    if (!/not a bot/.test(err)) return done(real);
+    console.log('aviso  o YouTube recusa esta rede sem login, mesmo fora do app: um vídeo local entra no lugar dele');
+    done({ name: 'vídeo local', url: `${base}/separado.mpd`, title: 'separado', cover: false });
+  }));
+}
 
 /* ---------- janela ---------- */
-async function testWindow(app, A) {
+async function testWindow(app, A, yt) {
   const type = (v) => app.ev(`(() => { const el = document.getElementById('link'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('input', { bubbles: true })); el.focus(); return true; })()`);
   const paste = (v) => app.ev(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', ${JSON.stringify(v)}); document.getElementById('link').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return true; })()`);
-  await type('https://www.youtube.com/watch?v=jNQXAC9IVRw');
-  check(await app.has(/Me at the zoo.*sem conversão · ~\d+/, 40000), 'janela: prévia do YouTube com título e tamanho');
+  await type(yt.url);
+  check(await app.has(new RegExp(`${yt.title}.*sem conversão · ~\\d+`), 40000), `janela: prévia com título e tamanho (${yt.name})`);
   await app.ev(`[...document.querySelectorAll('button[aria-haspopup=menu]')].find((b) => b.innerText.includes('Vídeo'))?.click(); 1`);
   const role = await until(() => app.ev(`document.activeElement?.getAttribute('role')?.startsWith('menuitem') && document.querySelector('[role=menu]').innerText.replace(/\\n+/g, ' ')`), 5000);
   check(/Melhor 240p/.test(role || ''), `janela: menu de resolução com foco (${role})`);
@@ -288,16 +308,15 @@ async function testSettings(app) {
 }
 
 /* ---------- conversões pelo caminho real (run-job), até 3 ao mesmo tempo como no app ---------- */
-async function testConversions(app, A) {
-  const yt = 'https://www.youtube.com/watch?v=jNQXAC9IVRw';
+async function testConversions(app, A, yt) {
   const cases = [
     ['M4A', `${base}/h264.html`, { format: 'm4a' }, { audio: 'aac' }],
     ['Opus', `${base}/h264.html`, { format: 'opus' }, { audio: 'opus' }],
     ['MP3', `${base}/h264.html`, { format: 'mp3', bitrate: 192 }, { audio: 'mp3' }],
     ['vídeo copiado', `${base}/h264.html`, { format: 'video' }, { video: 'h264', audio: 'aac' }],
     ['VP9 → H.264 (WhatsApp)', `${base}/vp9.html`, { format: 'video', compat: true }, { video: 'h264', audio: 'aac' }],
-    ['YouTube vídeo (junta vídeo e áudio)', yt, { format: 'video' }, { video: 'h264', audio: 'aac' }],
-    ['YouTube M4A com capa', yt, { format: 'm4a' }, { audio: 'aac', cover: true }],
+    [`${yt.name}: junta vídeo e áudio`, yt.url, { format: 'video' }, { video: 'h264', audio: 'aac' }],
+    [`${yt.name}: M4A${yt.cover ? ' com capa' : ''}`, yt.url, { format: 'm4a' }, { audio: 'aac', cover: yt.cover }],
     // 8 pedaços de 25 quadros. Um buraco no vídeo nunca pode passar por "Concluído".
     ['pedaço recusado que volta: inteiro', `${base}/hls/instavel/v.m3u8`, { format: 'video' }, { video: 'h264', frames: 200, missing: undefined }],
     ['pedaço que nunca vem: salva e avisa', `${base}/hls/falta/v.m3u8`, { format: 'video' }, { video: 'h264', frames: 175, missing: 1 }],
@@ -342,6 +361,63 @@ async function testResume(app, A) {
   const frames = Number([...info.matchAll(/frame=\s*(\d+)/g)].at(-1)?.[1]) || 0;
   check(paused && r.ok && !r.missing && frames === 200, `retomada: vídeo pausado no meio sai inteiro (${frames} de 200 quadros)`);
   check(before && back >= 45, `retomada: o andamento continua de onde estava (${Math.round(before)}% → ${Math.round(back)}%)`);
+}
+
+/* ---------- login: sessão que vale, sessão que o Instagram encerra, entrar de novo ---------- */
+async function testLogin() {
+  const C = startApp('C', 9618, { YTA_TEST_PORT: '47834', YTA_TEST_VIDEO: `${base}/h264.mp4` }, {
+    preload: join(repo, 'scripts/test-login.cjs'),
+    prepare: ({ data }) => {
+      mkdirSync(join(data, 'login-browser'));
+      writeFileSync(join(data, 'login.json'), JSON.stringify({ browser: 'Chrome', exe: electron, sites: { youtube: true, instagram: true } }));
+    },
+  });
+  const app = await connect(9618, mainPage);
+  // Como o botão da extensão: abre a janela de andamento.
+  const add = (id) => until(async () => (await (await fetch('http://127.0.0.1:47834/enqueue', { method: 'POST', headers: { 'X-YTA': '1' }, body: JSON.stringify({ url: `https://www.instagram.com/stories/conta.teste/${id}/`, format: 'video' }) })).json()).ok, 20000);
+  const youtube = async () => {
+    const r = JSON.parse((await app.ev(`(async () => JSON.stringify(await window.yta.run(${JSON.stringify({ id: 9200, uid: 'teste-login-yt', key: 'teste:login-yt', url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa', folder: C.downloads, format: 'video', bitrate: 256, maxHeight: null, compat: false, title: null })})))()`, 60000)) || '{"error":"sem resposta"}');
+    const left = readdirSync(C.work, { recursive: true }).filter((f) => /cookies-/.test(f));
+    check(r.ok && existsSync(r.file) && !left.length, `login: YouTube que pede login baixa com os cookies do YTA, sem deixá-los no disco ${r.error || left}`);
+  };
+  const saved = (id) => until(() => readdirSync(C.downloads).find((f) => f === `conta.teste - ${id}.mp4`), 20000);
+  const account = async () => {
+    await app.click('Ajustes');
+    const t = await app.has(/Instagram \| (Conectado|Não conectado)/, 5000);
+    await app.click('Voltar');
+    return /Instagram \| ([^|]+?) \|/.exec(t || '')?.[1];
+  };
+  await app.has(/Cole um link/, 15000);
+
+  const progress = (t) => t.url.endsWith('#progress');
+  await add(111);
+  const first = await connect(9618, progress);
+  check((await saved(111)) && (await first.has(/Concluído/, 10000)), 'login: story baixa com o login do YTA');
+  await first.click('Fechar');
+  await until(async () => !(await (await fetch('http://127.0.0.1:9618/json')).json()).some(progress), 5000);
+  await add(222);
+  const win = await connect(9618, progress);
+  check(await win.has(/O login do Instagram expirou\. Entre de novo\..*Entrar e tentar de novo/, 20000), 'login encerrado pelo Instagram: a janela de andamento diz e oferece entrar');
+  await win.shot('andamento-login-dark', 'dark');
+  await win.shot('andamento-login-light', 'light');
+  check(await app.has(/O login do Instagram expirou\..*Entrar e tentar de novo/, 3000), 'login encerrado: a lista também');
+  const now = await account();
+  check(now === 'Não conectado', `login encerrado: os Ajustes param de dizer "Conectado" (${now})`);
+  await add(333);
+  check(await app.has(/(Entrar e tentar de novo.*){2}/, 10000), 'login: sem conta, o próximo story também oferece entrar');
+  await win.click('Entrar e tentar de novo');
+  check(await win.has(/Entre na conta na janela do \w+ e feche-a ao terminar/, 3000), 'login: com a janela de entrar aberta, o andamento explica o que fazer');
+  check((await saved(222)) && (await win.has(/Concluído/, 10000)), 'login: depois de entrar, o story baixa sozinho');
+  const opened = join(C.data, 'login-browser', 'paginas.txt');
+  const pages = readFileSync(opened, 'utf8');
+  check(pages === 'https://www.instagram.com/accounts/login/', `login: "Entrar" abre só o site do item (${pages})`);
+  rmSync(opened);
+  await app.click('Entrar e tentar de novo');
+  check((await saved(333)) && !existsSync(opened), 'login: já conectado, o outro story só tenta de novo, sem pedir login outra vez');
+  await youtube();
+  const later = await account();
+  check(later === 'Conectado', `login: os Ajustes voltam a dizer "Conectado" (${later})`);
+  check(app.errors.length + win.errors.length === 0, `login: sem erros de script ${app.errors[0] || win.errors[0] || ''}`);
 }
 
 /* ---------- atualizador ---------- */
@@ -533,12 +609,12 @@ async function testExtension(app, A) {
 /* ---------- roteiro ---------- */
 try {
   const A = startApp('A', 9615);
-  const app = await connect(9615, mainPage);
+  const [yt, app] = await Promise.all([youtubeOrLocal(A), connect(9615, mainPage)]);
   const ping = await until(async () => (await fetch('http://127.0.0.1:47831/ping', { headers: { 'X-YTA': '1' } })).json(), 20000);
   if (ping?.app !== 'YTA') throw new Error('o YTA de teste não respondeu na 47831: parado para não falar com o do usuário');
   await app.has(/Cole um link/, 15000);
   const guard = (name, p) => p.catch((e) => check(false, `${name}: ${e.message}`));
-  await Promise.all([guard('janela', testWindow(app, A)), guard('conversões', testConversions(app, A)), guard('retomada', testResume(app, A)), guard('atualizador', testUpdater())]);
+  await Promise.all([guard('janela', testWindow(app, A, yt)), guard('conversões', testConversions(app, A, yt)), guard('retomada', testResume(app, A)), guard('login', testLogin()), guard('atualizador', testUpdater())]);
   check(app.errors.length === 0, `janela: sem erros de script ${app.errors[0] || ''}`);
   await guard('extensão', testExtension(app, A));
 } catch (e) {

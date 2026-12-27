@@ -153,8 +153,10 @@ npm run release -- "- Novidade 1" "- Novidade 2"
 ```
 
 `npm test` (`scripts/test.mjs`) confere a janela, as conversões (inclusive com um servidor que recusa
-ou derruba pedaços do vídeo: conta os quadros do arquivo), a retomada, a queda da janela, o atualizador e
-a extensão no Edge, e no fim compara o estado do YTA instalado com o de antes; as capturas ficam em
+ou derruba pedaços do vídeo: conta os quadros do arquivo), a retomada, a queda da janela, o login (com um
+Instagram de mentira, `scripts/test-login.cjs`), o atualizador e a extensão no Edge (se o YouTube recusar a
+rede sem login, um vídeo local entra no lugar dele e o teste avisa), e no fim compara o estado do YTA
+instalado com o de antes; as capturas ficam em
 `test-results/`. Por
 baixo, o app de desenvolvimento abre num perfil isolado: `YTA_TEST_USERDATA`
 (histórico, fila, ajustes, localStorage) e `YTA_TEST_DOWNLOADS` (Downloads, Música e Vídeos). Para a
@@ -257,13 +259,15 @@ junto). Sem a conta conectada, esses casos seguem pedindo login.
 
 Às vezes o YouTube pede "confirme que você não é um robô" (comum depois de muitos downloads seguidos
 do mesmo IP) ou exige login por restrição de idade; o Instagram exige login para muitos posts.
-"Entrar em sites…" abre o Chrome (ou o Edge, se não houver Chrome) num perfil separado,
-só do YTA, com abas do YouTube e do Instagram (e do site do item, quando vem de "Entrar e tentar
-de novo"; dá para abrir qualquer outro site nessa janela): entre nas contas que quiser e feche-a. O login fica
+"Entrar nas contas…", nos Ajustes, abre o Chrome (ou o Edge, se não houver Chrome) num perfil separado,
+só do YTA, com abas do YouTube e do Instagram (dá para abrir qualquer outro site nessa janela); "Entrar
+e tentar de novo", num item, abre só o site dele. Entre e feche a janela. O login fica
 nesse perfil, sem mexer no seu navegador, e é usado **apenas** quando o site exige: o app reabre o
 perfil invisível, renova os cookies e o item tenta de novo sozinho. No disco, os cookies ficam só nesse
 perfil, cifrados pelo navegador; o yt-dlp os recebe num arquivo temporário, apagado assim que ele
-termina. "Sair" apaga o perfil e os cookies.
+termina. "Sair" apaga o perfil e os cookies. Se o site encerra a sessão (o Instagram faz isso), o item falha
+com "O login do Instagram expirou. Entre de novo.", os Ajustes voltam a "Não conectado" e, depois de entrar,
+ele baixa sozinho.
 
 ## Como funciona
 

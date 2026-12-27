@@ -22,7 +22,7 @@ const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}`;
 // outras portas: com o YTA do usuário aberto, nada do teste chega a ele (a extensão de teste é uma
 // cópia apontada para estas).
 const TEST = !app.isPackaged && Boolean(process.env.YTA_TEST_USERDATA);
-const PORTS = TEST ? [47831, 47832, 47833] : [47821, 47822, 47823];
+const PORTS = TEST ? [Number(process.env.YTA_TEST_PORT) || 47831, 47832, 47833] : [47821, 47822, 47823];
 const PROTOCOL = 'yta';
 
 let ctx = null; // { getWin, probe, capture, askDownload, openProgress, hasProgress, progressUpdate, discardWork, rendererReady }
