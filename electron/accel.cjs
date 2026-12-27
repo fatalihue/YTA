@@ -250,15 +250,21 @@ async function download({ url, opts = {}, part, stateFile, signal, onProgress = 
       const at = seg.pos;
       buf = [];
       bufLen = 0;
-      await fd.write(data, 0, data.length, at);
+      // Disco cheio ou desconectado não é queda de conexão: tentar de novo não adianta.
+      const { bytesWritten } = await fd.write(data, 0, data.length, at).catch((err) => Promise.reject(Object.assign(err, { disk: true })));
+      if (bytesWritten < data.length) throw Object.assign(new Error('Sem espaço no disco de destino.'), { code: 'ENOSPC', disk: true });
       seg.pos = at + data.length;
     };
     try {
       arm();
-      const range = info.ranges ? `bytes=${seg.pos}-${seg.end === Infinity ? '' : seg.end - 1}` : null;
+      const from = seg.pos;
+      const range = info.ranges ? `bytes=${from}-${seg.end === Infinity ? '' : seg.end - 1}` : null;
       seg.reqEnd = seg.end;
       const { res } = await request(url, opts, { range, ifRange, signal: ctrl.signal });
-      if (info.ranges && res.status === 200) {
+      // O arquivo inteiro, ou um trecho que não é o pedido (ou de um arquivo de outro tamanho): gravado
+      // no lugar deste pedaço, corromperia o arquivo sem ninguém perceber.
+      const sent = /^bytes (\d+)-\d+\/(\d+)/i.exec(res.headers.get('content-range') || '');
+      if (info.ranges && (res.status === 200 || (res.status === 206 && sent && (Number(sent[1]) !== from || Number(sent[2]) !== size)))) {
         await res.body?.cancel().catch(() => {});
         throw new RangeIgnored();
       }
@@ -324,7 +330,7 @@ async function download({ url, opts = {}, part, stateFile, signal, onProgress = 
         } catch (err) {
           if (inner.signal.aborted) return;
           const others = busy() > 1;
-          if (err instanceof RangeIgnored) {
+          if (err instanceof RangeIgnored || err.disk) {
             fatal = err;
             return stop();
           }

@@ -195,7 +195,7 @@ export function SegmentedControl({ options, value, onChange, labelId, label, dis
  */
 export function PillGroup({ options, value, onChange, label, children }) {
   const refs = useRef([]);
-  const index = Math.max(0, options.findIndex((o) => o.value === value));
+  const index = options.findIndex((o) => o.value === value); // -1: nenhuma destas (ver tabIndex)
   function onKeyDown(e) {
     const last = options.length - 1;
     const next =

@@ -224,3 +224,30 @@ foco, tipografia ou fazer codemod.
     `transition-property` volta ao padrão `all`, que ainda casa com a propriedade, e a transição
     que já começou vai até o fim. Captura logo depois de uma mudança saía com a barra no meio: o teste
     espera `CSSTransition.finished` (1 s no máximo) e dois quadros antes de capturar.
+58. **O yt-dlp pula pedaços e termina "com sucesso" (dez/2026):** é o padrão dele
+    (`--no-abort-on-unavailable-fragments`), e `--print` ainda cala o aviso: o vídeo saía sem um trecho e
+    o YTA dizia "Concluído". Usar `--abort-on-unavailable-fragments`; para salvar mesmo faltando,
+    `--no-quiet` e contar "Skipping fragment N". Se a conexão caía naquele pedaço, ele sai com código 1
+    mesmo com o arquivo gravado. Quem confere é a contagem de quadros (`-f null`), não a duração: o
+    buraco não a muda.
+59. **Retomar um download em pedaços do yt-dlp perde trechos:** com `--concurrent-fragments`, a anotação
+    dele (`.ytdl`) pode ficar à frente do que entrou no arquivo (outra conexão termina enquanto ele
+    grava), e ao abortar ele fecha o arquivo com pedaços ainda por gravar. Medido: 7 de 20 retomadas
+    depois de uma falha saíram com buraco. Solução: `--keep-fragments` e, antes de retomar, apagar o
+    `.part` e o `.ytdl` — ele remonta tudo dos pedaços em disco (20 de 20). No andamento ele não soma
+    esses pedaços: somar por fora, ou a barra volta para o começo.
+60. **Extensão recarregada deixa o script antigo órfão nas páginas abertas:** `chrome.runtime.id` some e
+    `sendMessage` lança na hora (não é promessa rejeitada: `.catch` não pega). O antigo tem de se retirar
+    (AbortController nos ouvintes) e o `onInstalled` reinjeta `content.js` (`chrome.scripting`), que roda
+    num mundo novo — `window.__ytaButton` do antigo não vale. `scripting` não gera aviso de permissão.
+61. **`fs.renameSync` sobrescreve no Windows:** o nome livre escolhido no começo pode ter sido ocupado no
+    fim (pausa longa). Conferir de novo na hora de dar o nome final.
+62. **Lista longa: `content-visibility: auto` na linha.** Com 1.000 na fila e 3 baixando, a janela caiu de
+    22,6 % para 6,3 % de um núcleo sem virtualizar nada. Ele corta o que passa da linha (menus e dicas já
+    são portais), e `innerText` de linha fora da vista volta vazio: num teste, rolar até ela.
+63. **O electron-updater repete `update-available` e `update-downloaded` a cada conferência** para a
+    versão que já está baixada: avisar uma vez por versão.
+64. **Teste novo roda primeiro no código antigo:** se passar, não testa nada. O da extensão recarregada
+    passava porque a pílula ainda mostrava o "Salvo" de antes. Para olhar o processo principal de fora:
+    `--inspect` e `createRequire` com o caminho do `main.cjs` — `process.mainModule` é o app padrão do
+    Electron, e os módulos vindos dele são outras instâncias.

@@ -316,7 +316,7 @@ ipcMain.on('items-state', (_e, list) => {
     // Com a janela de andamento aberta, ela mesma mostra "Concluído"/"Falhou".
     if (!fromExtension.has(it.id) || before?.phase === it.phase || ctx.hasProgress(it.id)) continue;
     if (it.phase === 'done') {
-      notify('Salvo pelo YTA', it.file ? path.basename(it.file) : it.title || it.url, () => it.file && shell.showItemInFolder(it.file));
+      notify(it.missing ? 'Salvo pelo YTA, mas incompleto' : 'Salvo pelo YTA', it.file ? path.basename(it.file) : it.title || it.url, () => it.file && shell.showItemInFolder(it.file));
     } else if (it.phase === 'error') {
       notify('O YTA não conseguiu baixar', `${it.title || it.url}\n${it.error || ''}`.trim(), showWindow);
     }
@@ -354,7 +354,7 @@ function startServer() {
         if (!r.ok) return send(res, r);
         // Com a janela "Baixar arquivo": o navegador já pode cancelar o dele; a fila espera a resposta.
         if (downloadPrefs().askSave) {
-          ctx.askDownload(r.request);
+          ctx.askDownload(r.request).catch((err) => log('[bridge] baixar arquivo:', err.message));
           return send(res, { ok: true, asked: true });
         }
         const q = await enqueue(r.request);
@@ -395,14 +395,19 @@ function startServer() {
       return send(res, { ok: false, error: err.message }, 500);
     }
   });
-  const tryListen = (i) => {
-    if (i >= PORTS.length) return;
-    server.once('error', () => tryListen(i + 1));
-    server.listen(PORTS[i], '127.0.0.1', () => {
-      port = PORTS[i];
-    });
-  };
-  tryListen(0);
+  let at = 0;
+  server.on('listening', () => {
+    port = PORTS[at];
+  });
+  server.on('error', (err) => {
+    if (port) return log('[bridge] servidor:', err.message);
+    at = (at + 1) % PORTS.length;
+    // As três ocupadas: sem o servidor a extensão não acha o YTA. Tenta de novo daqui a pouco.
+    if (at === 0) log('[bridge] portas ocupadas:', PORTS.join(', '));
+    setTimeout(listen, at === 0 ? 30_000 : 0);
+  });
+  const listen = () => server.listen(PORTS[at], '127.0.0.1');
+  listen();
 }
 
 function send(res, data, status = 200) {
@@ -416,6 +421,8 @@ function deny(res, status) {
 function readJson(req) {
   return new Promise((resolve) => {
     let raw = '';
+    req.setEncoding('utf8'); // um acento cortado entre dois blocos não vira "�"
+    req.on('close', () => resolve(null)); // derrubado antes do fim (sem efeito depois do "end")
     req.on('data', (c) => {
       raw += c;
       if (raw.length > 256 * 1024) req.destroy(); // cookies do download cabem com folga
@@ -521,6 +528,7 @@ function init(context) {
 }
 
 module.exports = {
+  log,
   notify,
   enqueue,
   downloadPrefs,

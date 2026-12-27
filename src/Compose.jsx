@@ -342,7 +342,7 @@ export function PreviewCard({
 }
 
 /** Vários links: a lista curta, os já baixados de fora (com "Incluir") e um formato para os vídeos. */
-export function BatchCard({ rows, onToggle, format, setFormat, maxHeight, setMaxHeight, folder, fileFolder, onChooseFolder, onSubmit, disabled }) {
+export function BatchCard({ rows, onToggle, format, setFormat, maxHeight, setMaxHeight, bitrate, compat, folder, fileFolder, onChooseFolder, onSubmit, disabled }) {
   const take = rows.filter((r) => !r.pending && (!r.already || r.included));
   const counts = {};
   for (const r of rows) counts[r.badge] = (counts[r.badge] || 0) + 1;
@@ -399,7 +399,7 @@ export function BatchCard({ rows, onToggle, format, setFormat, maxHeight, setMax
         </div>
       )}
       <CardFooter
-        hint={notes.join(' · ') || (onlyFiles ? 'Vão pelo acelerador, em até 8 conexões' : formatHint({ format, bitrate: 256, maxHeight, compat: false, data: null }))}
+        hint={notes.join(' · ') || (onlyFiles ? 'Vão pelo acelerador, em até 8 conexões' : formatHint({ format, bitrate, maxHeight, compat, data: null }))}
         folderLabel={folderName(onlyFiles ? fileFolder : folder)}
         folderPath={onlyFiles ? fileFolder : folder}
         onChooseFolder={() => onChooseFolder(onlyFiles ? 'file' : format === 'video' ? 'video' : 'audio')}

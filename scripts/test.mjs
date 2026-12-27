@@ -1,4 +1,4 @@
-// Teste completo do YTA: `npm test` (~30 s; precisa de internet e do Edge). Roda num perfil ISOLADO
+// Teste completo do YTA: `npm test` (~50 s; precisa de internet e do Edge). Roda num perfil ISOLADO
 // (pastas temporárias, portas 47831+), então o YTA do usuário pode ficar aberto: o estado dele é
 // conferido antes e depois. Em paralelo onde não há dependência: janela + conversões (app A) e
 // atualizador (app B, feed local, nunca instala); depois, a extensão no Edge, fora da tela, com o A.
@@ -6,7 +6,7 @@
 import { createServer } from 'node:http';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { cpSync, existsSync, mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -63,6 +63,18 @@ const gen = (name, args) => {
 };
 const h264 = gen('h264.mp4', ['-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '2M', '-c:a', 'aac', '-movflags', '+faststart']);
 const vp9 = gen('vp9.webm', ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '600k', '-c:a', 'libopus']);
+// Vídeo em pedaços (HLS, 8 de 1 s): o servidor pode recusar alguns, conforme o caminho.
+const hls = join(T, 'hls');
+mkdirSync(hls);
+execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '8', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac', '-f', 'hls', '-hls_time', '1', '-hls_list_size', '0', join(hls, 'v.m3u8')]);
+const refused = {}; // caminho → quantas vezes já foi recusado
+const REFUSES = {
+  '/hls/instavel/v3.ts': 6, // recusa 6 vezes e volta: tem de sair inteiro
+  '/hls/falta/v3.ts': Infinity, // nunca entrega um pedaço: sai sem ele, avisando
+  ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`/hls/quebrado/v${n}.ts`, Infinity])), // quase nada: falha
+};
+const DROPS = '/hls/cai/v3.ts'; // aqui a conexão sempre cai no meio
+const SLOW_PIECE = /^\/hls\/devagar\/v[4-7]\.ts$/; // metade do vídeo chega na hora; a outra dá tempo de pausar
 const zip = randomBytes(36 * 1024 * 1024);
 const big = randomBytes(12 * 1024 * 1024);
 const html = (title, body) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><style>body{margin:0;padding:24px;background:#222}video{display:block;margin-bottom:16px}</style></head><body>${body}</body></html>`;
@@ -76,6 +88,17 @@ const PAGES = {
 const web = createServer((req, res) => {
   const path = req.url.split('?')[0];
   if (PAGES[path]) return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }), res.end(PAGES[path]);
+  const piece = /^\/hls\/\w+\/(v[\w.]+)$/.exec(path);
+  if (path === DROPS) return res.writeHead(200, { 'Content-Length': 100_000 }), res.write('x'.repeat(1000)), setTimeout(() => res.destroy(), 20);
+  if (piece) {
+    if ((refused[path] ||= 0) < (REFUSES[path] || 0)) return refused[path]++, res.writeHead(403), res.end();
+    const body = readFileSync(join(hls, piece[1]));
+    res.writeHead(200, { 'Content-Type': /m3u8$/.test(path) ? 'application/vnd.apple.mpegurl' : 'video/mp2t', 'Content-Length': body.length });
+    if (!SLOW_PIECE.test(path)) return res.end(body);
+    const step = Math.ceil(body.length / 12);
+    for (let i = 0; i < 12; i++) setTimeout(() => res.write(body.subarray(i * step, (i + 1) * step)), i * 250);
+    return setTimeout(() => res.end(), 12 * 250);
+  }
   const f = FILES[path];
   if (!f) return res.writeHead(404), res.end();
   const [data, type] = f;
@@ -150,9 +173,12 @@ async function connect(port, match, ms = 40000) {
 }
 // Janela encoberta: sem isto o Chromium para de desenhar e atrasa os timers dela.
 const UNTHROTTLED = ['--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'];
-function startApp(name, port, env = {}) {
+function startApp(name, port, env = {}, { prepare, inspect } = {}) {
   const data = join(T, name);
   mkdirSync(join(data, 'bin'), { recursive: true });
+  // TEMP próprio: a pasta de trabalho do app (%TEMP%\yta) e a limpeza dela não encostam na do usuário.
+  const temp = join(T, `${name}-temp`);
+  mkdirSync(temp);
   // Com o YTA instalado, aproveita o yt-dlp dele; sem, o app de teste baixa o seu.
   const ytdlp = `${REAL}\\Roaming\\yta\\bin\\yt-dlp.exe`;
   if (existsSync(ytdlp)) {
@@ -161,9 +187,10 @@ function startApp(name, port, env = {}) {
   }
   const downloads = join(T, `${name}-downloads`);
   mkdirSync(downloads);
-  const p = spawn(electron, [repo, `--remote-debugging-port=${port}`, ...UNTHROTTLED], { stdio: 'ignore', env: { ...process.env, YTA_TEST_USERDATA: data, YTA_TEST_DOWNLOADS: downloads, ...env } });
+  prepare?.({ data, downloads, work: join(temp, 'yta') });
+  const p = spawn(electron, [...(inspect ? [`--inspect=${inspect}`] : []), repo, `--remote-debugging-port=${port}`, ...UNTHROTTLED], { stdio: 'ignore', env: { ...process.env, TEMP: temp, TMP: temp, YTA_TEST_USERDATA: data, YTA_TEST_DOWNLOADS: downloads, ...env } });
   procs.push(p);
-  return { p, data, downloads };
+  return { p, data, downloads, work: join(temp, 'yta') };
 }
 const mainPage = (t) => t.type === 'page' && t.url.endsWith('index.html');
 
@@ -176,7 +203,10 @@ async function testWindow(app, A) {
   await app.ev(`[...document.querySelectorAll('button[aria-haspopup=menu]')].find((b) => b.innerText.includes('Vídeo'))?.click(); 1`);
   const role = await until(() => app.ev(`document.activeElement?.getAttribute('role')?.startsWith('menuitem') && document.querySelector('[role=menu]').innerText.replace(/\\n+/g, ' ')`), 5000);
   check(/Melhor 240p/.test(role || ''), `janela: menu de resolução com foco (${role})`);
-  await app.ev(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 1`);
+  await app.ev(`[...document.querySelectorAll('[role=menuitemradio]')].find((b) => /^Melhor/.test(b.innerText))?.click(); 1`);
+  const stops = await until(async () => /na melhor|240p/.test(await app.text()) && app.ev(`[...document.querySelectorAll('[role=radiogroup][aria-label=Formato] [role=radio]')].map((b) => b.tabIndex).join()`), 4000);
+  check(stops === '0,-1,-1', `janela: com "Vídeo" escolhido, o Tab ainda alcança M4A/Opus/MP3 (${stops})`);
+  await app.click('M4A');
   await app.ev(`document.getElementById('link').select(); 1`);
   await paste(`https://youtu.be/aaaaaaaaaaa\nhttps://www.youtube.com/watch?v=bbbbbbbbbbb`);
   check(await app.has(/2 links colados/, 5000), 'janela: colar por cima troca por vários links');
@@ -190,9 +220,13 @@ async function testWindow(app, A) {
   check(await app.has(/Pausado · .* de 36,0 MB · continua de onde parou/, 10000), 'janela: pausar guarda o que veio');
   await app.shot('janela-dark', 'dark');
   await app.shot('janela-light', 'light');
+  // Pausado, aparece na pasta outro arquivo com o mesmo nome (salvo por outro programa): os dois ficam.
+  const mine = join(A.downloads, 'pacote-teste.zip');
+  writeFileSync(mine, 'arquivo do usuário');
   await app.click('Retomar');
-  check(await app.has(/Hoje.*pacote-teste\.zip.*Arquivo · 36,0 MB/i, 60000), 'janela: terminou e foi para "Hoje"');
-  const f = join(A.downloads, 'pacote-teste.zip');
+  check(await app.has(/Hoje.*pacote-teste[^|]*\.zip.*Arquivo · 36,0 MB/i, 60000), 'janela: terminou e foi para "Hoje"');
+  check(readFileSync(mine, 'utf8') === 'arquivo do usuário', 'janela: não sobrescreve um arquivo que apareceu durante a pausa');
+  const f = join(A.downloads, 'pacote-teste (2).zip');
   check(existsSync(f) && sha(readFileSync(f)) === sha(zip), 'janela: arquivo íntegro depois de pausar e retomar (SHA-256)');
   await app.click('Buscar nos baixados');
   await until(() => app.ev(`Boolean(document.getElementById('busca'))`), 3000);
@@ -200,7 +234,7 @@ async function testWindow(app, A) {
   check(await app.has(/Nada encontrado/, 4000), 'janela: busca filtra');
   await app.click('Fechar busca');
   await testSettings(app);
-  const hist = await until(() => { const h = JSON.parse(readFileSync(join(A.data, 'history.json'), 'utf8')); return h.some((e) => e.title === 'pacote-teste.zip') && h; }, 6000);
+  const hist = await until(() => { const h = JSON.parse(readFileSync(join(A.data, 'history.json'), 'utf8')); return h.some((e) => /^pacote-teste.*\.zip$/.test(e.title)) && h; }, 6000);
   check(hist, 'janela: histórico gravado em disco');
 }
 
@@ -264,6 +298,11 @@ async function testConversions(app, A) {
     ['VP9 → H.264 (WhatsApp)', `${base}/vp9.html`, { format: 'video', compat: true }, { video: 'h264', audio: 'aac' }],
     ['YouTube vídeo (junta vídeo e áudio)', yt, { format: 'video' }, { video: 'h264', audio: 'aac' }],
     ['YouTube M4A com capa', yt, { format: 'm4a' }, { audio: 'aac', cover: true }],
+    // 8 pedaços de 25 quadros. Um buraco no vídeo nunca pode passar por "Concluído".
+    ['pedaço recusado que volta: inteiro', `${base}/hls/instavel/v.m3u8`, { format: 'video' }, { video: 'h264', frames: 200, missing: undefined }],
+    ['pedaço que nunca vem: salva e avisa', `${base}/hls/falta/v.m3u8`, { format: 'video' }, { video: 'h264', frames: 175, missing: 1 }],
+    ['quase nada vem: falha', `${base}/hls/quebrado/v.m3u8`, { format: 'video' }, { error: /não entregou o vídeo inteiro/ }],
+    ['conexão que sempre cai num pedaço: salva e avisa', `${base}/hls/cai/v.m3u8`, { format: 'video' }, { video: 'h264', frames: 175, missing: 1 }],
   ];
   const run = async ([name, url, opt, want], i) => {
     const id = 9000 + i;
@@ -272,19 +311,60 @@ async function testConversions(app, A) {
     const req = { id, uid: `teste-conv-${id}`, key: `teste:${id}`, url, folder, bitrate: 256, maxHeight: null, compat: false, title: null, ...opt };
     const r = JSON.parse((await app.ev(`(async () => JSON.stringify(await window.yta.run(${JSON.stringify(req)})))()`, 120000)) || '{"error":"sem resposta"}');
     const made = readdirSync(folder)[0];
+    if (want.error) return check(!r.ok && want.error.test(r.error || '') && !made, `conversão ${name}: ${r.ok ? `deu "Concluído" (${made})` : r.error}`);
     if (!r.ok || !made) return check(false, `conversão ${name}: ${r.error || 'sem arquivo'}`);
-    const info = await new Promise((res) => execFile(ffmpeg, ['-hide_banner', '-i', join(folder, made)], (_e, _o, err) => res(String(err))));
-    const got = { video: /Video: (\w+)/.exec(info)?.[1], audio: /Audio: (\w+)/.exec(info)?.[1], cover: /attached pic/.test(info) };
-    check(Object.entries(want).every(([k, v]) => got[k] === v), `conversão ${name}: ${made} → ${[got.video, got.audio].filter(Boolean).join(' + ')}${got.cover ? ' (capa)' : ''}`);
+    const info = await new Promise((res) => execFile(ffmpeg, ['-hide_banner', '-i', join(folder, made), ...(want.frames ? ['-map', '0:v:0', '-f', 'null', '-'] : [])], (_e, _o, err) => res(String(err))));
+    const got = { video: /Video: (\w+)/.exec(info)?.[1], audio: /Audio: (\w+)/.exec(info)?.[1], cover: /attached pic/.test(info), frames: Number([...info.matchAll(/frame=\s*(\d+)/g)].at(-1)?.[1]) || 0, missing: r.missing };
+    check(Object.entries(want).every(([k, v]) => got[k] === v), `conversão ${name}: ${made} → ${[got.video, got.audio].filter(Boolean).join(' + ')}${got.cover ? ' (capa)' : ''}${want.frames ? ` (${got.frames} de 200 quadros, faltando: ${got.missing ?? 'nada'})` : ''}`);
   };
   const queue = cases.map((c, i) => [c, i]);
   await Promise.all([0, 1, 2].map(async () => { for (let q; (q = queue.shift()); ) await run(...q); }));
+  check(await app.has(/Faltou 1 pedaço · /, 5000), 'lista: avisa que o vídeo saiu sem um pedaço');
+}
+
+/** Pausar e retomar um vídeo em pedaços: sai inteiro, e o andamento continua de onde estava. */
+async function testResume(app, A) {
+  const folder = join(A.downloads, 'retomada');
+  mkdirSync(folder);
+  const req = JSON.stringify({ id: 9100, uid: 'teste-retomada', key: 'teste:9100', url: `${base}/hls/devagar/v.m3u8`, folder, format: 'video', bitrate: 256, maxHeight: null, compat: false, title: null });
+  const start = () => app.ev(`window.__p = []; window.__r = window.yta.run(${req}).then(JSON.stringify); 1`);
+  const ended = async () => JSON.parse((await app.ev('window.__r', 60000)) || '{}');
+  await app.ev(`window.yta.onJobEvent((e) => e.id === 9100 && e.type === 'progress' && e.stage === 'download' && e.percent > 0 && window.__p.push(e.percent)); 1`);
+  await start();
+  const before = await until(() => app.ev(`window.__p.at(-1) >= 45 && window.__p.at(-1)`), 40000);
+  await app.ev(`window.yta.pause(9100)`);
+  const paused = (await ended()).cancelled;
+  await start();
+  const r = await ended();
+  const back = await app.ev('window.__p[0]');
+  const made = readdirSync(folder)[0];
+  const info = made ? await new Promise((res) => execFile(ffmpeg, ['-hide_banner', '-i', join(folder, made), '-map', '0:v:0', '-f', 'null', '-'], (_e, _o, err) => res(String(err)))) : '';
+  const frames = Number([...info.matchAll(/frame=\s*(\d+)/g)].at(-1)?.[1]) || 0;
+  check(paused && r.ok && !r.missing && frames === 200, `retomada: vídeo pausado no meio sai inteiro (${frames} de 200 quadros)`);
+  check(before && back >= 45, `retomada: o andamento continua de onde estava (${Math.round(before)}% → ${Math.round(back)}%)`);
 }
 
 /* ---------- atualizador ---------- */
 async function testUpdater() {
-  startApp('B', 9616, { YTA_UPDATE_URL: 'http://127.0.0.1:8897/' });
+  // O mesmo app parte com um item pausado há 5 dias (os pedaços são os que "Retomar" usa), uma sobra
+  // da mesma idade e o arquivo de cookies legível que existia até a 2.0.8.
+  const days5 = new Date(Date.now() - 5 * 86_400_000);
+  const B = startApp('B', 9616, { YTA_UPDATE_URL: 'http://127.0.0.1:8897/' }, {
+    inspect: 9617,
+    prepare: ({ data, downloads, work }) => {
+      for (const uid of ['pausado-5-dias', 'sobra-5-dias']) {
+        mkdirSync(join(work, uid), { recursive: true });
+        writeFileSync(join(work, uid, 'state.json'), '{}');
+        utimesSync(join(work, uid), days5, days5);
+      }
+      writeFileSync(join(data, 'youtube-cookies.txt'), 'legível');
+      writeFileSync(join(data, 'queue.json'), JSON.stringify([{ uid: 'pausado-5-dias', key: 'file:x', url: `${base}/grande.bin`, folder: downloads, format: 'file', kind: 'file', prefix: '', title: 'pausado.bin', paused: true }]));
+    },
+  });
   const w = await connect(9616, mainPage);
+  check(await until(() => !existsSync(join(B.work, 'sobra-5-dias')), 8000), 'partida: apaga a sobra antiga');
+  check(existsSync(join(B.work, 'pausado-5-dias', 'state.json')), 'partida: guarda os pedaços do item pausado há 5 dias');
+  check(!existsSync(join(B.data, 'youtube-cookies.txt')), 'partida: não deixa cookies do login num arquivo legível');
   const t = await w.has(/Nova versão do YTA.*9\.9\.9/, 60000);
   check(t && /Novidade de teste/.test(t), 'atualizador: detecta, baixa e abre a tela com as notas');
   await w.shot('atualizacao-dark', 'dark');
@@ -294,6 +374,22 @@ async function testUpdater() {
   await w.click('Versão 9.9.9 pronta');
   check(await until(() => w.ev(`Boolean(document.querySelector('[role=dialog]'))`), 4000), 'atualizador: o aviso reabre a tela');
   check(w.errors.length === 0, `atualizador: sem erros de script ${w.errors[0] || ''}`);
+
+  // Pelo inspetor do processo principal: com a janela escondida, conferir de novo (a cada 4 h) não repete o aviso.
+  const node = await connect(9617, () => true);
+  const main = (code, limit) => node.ev(`(async () => { const req = process.getBuiltinModule('node:module').createRequire(${JSON.stringify(join(repo, 'electron', 'main.cjs'))}); const { BrowserWindow } = req('electron'); ${code} })().catch(String)`, limit);
+  const again = await main(`
+    const bridge = req('./bridge.cjs'); const { autoUpdater } = req('electron-updater');
+    let n = 0; bridge.notify = () => n++;
+    const win = BrowserWindow.getAllWindows()[0]; win.hide();
+    for (let i = 0; i < 2; i++) { const r = await autoUpdater.checkForUpdates(); await r?.downloadPromise; }
+    win.showInactive(); return n;`, 30000);
+  check(again === 0, `atualizador: conferir de novo não repete o aviso (${again} avisos)`);
+
+  // A janela (dona da fila) cai: ela volta sozinha, com a fila.
+  await main(`BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer(); return 1;`, 5000);
+  const back = await connect(9616, mainPage, 10000).catch(() => null);
+  check(back && (await back.has(/Agora.*pausado\.bin.*Pausado/, 10000)), 'queda da janela: recarrega sozinha e a fila volta');
 }
 
 /* ---------- extensão ---------- */
@@ -318,13 +414,17 @@ async function testExtension(app, A) {
   const v = await (await fetch('http://127.0.0.1:9626/json/version')).json();
   const bws = new WebSocket(v.webSocketDebuggerUrl);
   await new Promise((r) => bws.addEventListener('open', r));
-  bws.send(JSON.stringify({ id: 1, method: 'Target.createTarget', params: { url: `chrome-extension://${id}/popup.html`, newWindow: true, background: true, left: -2600, top: 0 } }));
-  const pop = await connect(9626, (t) => t.url.includes('/popup.html'));
-  await pop.cdp('Emulation.setDeviceMetricsOverride', { width: 300, height: 330, deviceScaleFactor: 1, mobile: false });
+  const openPopup = async () => {
+    bws.send(JSON.stringify({ id: 1, method: 'Target.createTarget', params: { url: `chrome-extension://${id}/popup.html`, newWindow: true, background: true, left: -2600, top: 0 } }));
+    const page = await connect(9626, (t) => t.url.includes('/popup.html'));
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width: 300, height: 330, deviceScaleFactor: 1, mobile: false });
+    return page;
+  };
+  let pop = await openPopup();
   const action = () => pop.ev(`(async () => (await chrome.action.getTitle({})) + '[' + (await chrome.action.getBadgeText({})) + ']')()`);
 
   await tab.cdp('Page.reload');
-  await until(() => tab.ev(`Boolean(document.querySelector('yta-overlay')) && document.readyState === 'complete'`), 15000);
+  await until(() => tab.ev(`document.readyState === 'complete' && Boolean(document.getElementById('v1'))`), 15000);
   const mouse = (type, x, y) => tab.cdp('Input.dispatchMouseEvent', { type, x, y, ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }) });
   const click = async ({ x, y }) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); };
   const pill = () => tab.ev(`(() => { const h = document.querySelector('yta-overlay'); if (!h || h.style.display === 'none') return null; const at = (s) => { const r = h.shadowRoot.querySelector(s).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width }; }; return { text: h.shadowRoot.querySelector('.main').innerText.replace(/\\s+/g, ' ').trim(), main: at('.main'), arrow: at('.arrow'), x: at('.x') }; })()`);
@@ -409,11 +509,25 @@ async function testExtension(app, A) {
   await pop.ev(`document.getElementById('enabled').click(); 1`);
   check(await shows('v2'), 'chave geral religada: a pílula volta');
 
+  // O YTA atualizou: a extensão se recarrega. Na página que já estava aberta o botão tem de seguir funcionando.
+  const popErrors = pop.errors.length;
+  await tab.ev(`history.pushState({}, '', '?outro-video'); 1`); // o "Salvo" de antes não conta: tem de baixar
+  await pop.ev(`setTimeout(() => chrome.runtime.reload(), 50); 1`);
+  await until(async () => !(await (await fetch('http://127.0.0.1:9626/json')).json()).some((t) => t.url.includes('/popup.html')), 8000);
+  const works = await until(async () => {
+    const q = await shows('v2', 1500);
+    if (!q) return null;
+    if (/^Baixar/.test(q.text)) await click(q.main);
+    return /^(Salvo|Na fila|Buscando|Baixando|Finalizando|Convertendo)/.test(q.text) && q.text;
+  }, 25000, 400);
+  check(works, `extensão recarregada: o botão da página já aberta continua funcionando (${works || (await pill())?.text || 'sem botão'})`);
+  pop = await openPopup();
+
   // app fechado: ponto no ícone
   await new Promise((r) => execFile('taskkill', ['/PID', String(A.p.pid), '/T', '/F'], r));
   check(await until(async () => (await action()) === 'YTA · o app está fechado[ ]', 15000), 'app fechado: ponto no ícone');
   check(await pop.has(/YTA fechado/, 5000), 'app fechado: popup avisa');
-  check(tab.errors.length + pop.errors.length === 0, `extensão: sem erros de script ${tab.errors[0] || pop.errors[0] || ''}`);
+  check(tab.errors.length + pop.errors.length + popErrors === 0, `extensão: sem erros de script ${tab.errors[0] || pop.errors[0] || ''}`);
 }
 
 /* ---------- roteiro ---------- */
@@ -424,7 +538,7 @@ try {
   if (ping?.app !== 'YTA') throw new Error('o YTA de teste não respondeu na 47831: parado para não falar com o do usuário');
   await app.has(/Cole um link/, 15000);
   const guard = (name, p) => p.catch((e) => check(false, `${name}: ${e.message}`));
-  await Promise.all([guard('janela', testWindow(app, A)), guard('conversões', testConversions(app, A)), guard('atualizador', testUpdater())]);
+  await Promise.all([guard('janela', testWindow(app, A)), guard('conversões', testConversions(app, A)), guard('retomada', testResume(app, A)), guard('atualizador', testUpdater())]);
   check(app.errors.length === 0, `janela: sem erros de script ${app.errors[0] || ''}`);
   await guard('extensão', testExtension(app, A));
 } catch (e) {

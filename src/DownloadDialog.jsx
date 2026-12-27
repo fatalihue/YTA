@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Download, FolderOpen, Pause, Play, RotateCw } from 'lucide-react';
 import { Button, Mark } from './ui.jsx';
 import { Thumb } from './DownloadList.jsx';
-import { ACTIVE, bytes, decimal, duration, FORMAT_LABEL, phaseText, ytThumb } from './labels.js';
+import { ACTIVE, bytes, decimal, duration, FORMAT_LABEL, missingText, phaseText, ytThumb } from './labels.js';
 
 /*
  * Janelas pequenas do acelerador (como as do IDM, sem o resto):
@@ -228,8 +228,9 @@ function Progress({ data }) {
   const many = (it.files?.length || 0) > 1;
   const act = (action) => api.itemAction(action);
   const hide = () => api.dialogAnswer({ action: 'close' });
+  const doneLabel = it.missing ? 'Incompleto' : 'Concluído';
   const title =
-    it.phase === 'done' ? `Concluído · ${name}` : it.phase === 'error' ? `Falhou · ${name}` : it.phase === 'paused' ? `Pausado · ${name}` : `${Math.floor(percent || 0)}% · ${name}`;
+    it.phase === 'done' ? `${doneLabel} · ${name}` : it.phase === 'error' ? `Falhou · ${name}` : it.phase === 'paused' ? `Pausado · ${name}` : `${Math.floor(percent || 0)}% · ${name}`;
 
   return (
     <>
@@ -240,9 +241,9 @@ function Progress({ data }) {
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <p className={`truncate ${file ? 'font-mono text-minor leading-[inherit]' : ''}`}>{name}</p>
             <p className="truncate text-minor text-text-tertiary" aria-live="polite">
-              {it.phase !== 'done' && it.phase !== 'error' && (
+              {it.phase !== 'error' && (it.phase !== 'done' || it.missing) && (
                 <>
-                  <span className="text-text-secondary">{phaseText(it)}</span>
+                  <span className="text-text-secondary">{it.phase === 'done' ? missingText(it.missing) : phaseText(it)}</span>
                   <span aria-hidden> · </span>
                 </>
               )}
@@ -258,13 +259,13 @@ function Progress({ data }) {
           <span
             className={`shrink-0 font-display tabular-nums ${
               it.phase === 'done'
-                ? 'text-body font-medium text-success-fg'
+                ? `text-body font-medium ${it.missing ? 'text-warning-fg' : 'text-success-fg'}`
                 : it.phase === 'error'
                   ? 'text-body font-medium text-danger-fg'
                   : `text-title font-semibold ${it.phase === 'paused' ? 'text-text-secondary' : ''}`
             }`}
           >
-            {it.phase === 'done' ? 'Concluído' : it.phase === 'error' ? 'Falhou' : `${Math.floor(percent || 0)}%`}
+            {it.phase === 'done' ? doneLabel : it.phase === 'error' ? 'Falhou' : `${Math.floor(percent || 0)}%`}
           </span>
         </div>
         <div
@@ -277,7 +278,7 @@ function Progress({ data }) {
         >
           <div
             className={`h-full origin-left motion-ok:transition-transform motion-ok:duration-(--motion-base) ${
-              it.phase === 'done' ? 'bg-success-fg' : it.phase === 'paused' || it.phase === 'error' ? 'bg-text-tertiary' : 'bg-accent-solid'
+              it.phase === 'done' ? (it.missing ? 'bg-warning-fg' : 'bg-success-fg') : it.phase === 'paused' || it.phase === 'error' ? 'bg-text-tertiary' : 'bg-accent-solid'
             }`}
             style={{ transform: `scaleX(${(percent || 0) / 100})` }}
           />

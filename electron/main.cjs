@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Menu, clipboard, safeStorage
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn, execFile } = require('node:child_process');
+const { createHash, randomUUID } = require('node:crypto');
 const { autoUpdater } = require('electron-updater');
 const bridge = require('./bridge.cjs');
 const accel = require('./accel.cjs');
@@ -15,9 +16,10 @@ const ffmpegPath = app.isPackaged
 // Testes automáticos: perfil isolado (nunca no app instalado) — histórico, fila, ajustes e o
 // localStorage à parte do usuário. O Electron não lê o APPDATA do ambiente; tem de ser aqui,
 // antes de qualquer caminho de userData e antes do "ready".
-if (!app.isPackaged && process.env.YTA_TEST_USERDATA) app.setPath('userData', process.env.YTA_TEST_USERDATA);
+const TEST = !app.isPackaged && Boolean(process.env.YTA_TEST_USERDATA);
+if (TEST) app.setPath('userData', process.env.YTA_TEST_USERDATA);
 
-const YTDLP_URL = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe';
+const YTDLP_RELEASE = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download';
 // Ícone das janelas: no app instalado, nenhum — o Windows usa o do YTA.exe (o .ico com todos os
 // tamanhos, recomendado pelo Electron); rodando do código, o do Electron seria o padrão.
 const windowIcon = app.isPackaged ? undefined : path.join(__dirname, 'icon.png');
@@ -29,8 +31,17 @@ const workRoot = path.join(app.getPath('temp'), 'yta');
 if (!app.isPackaged && process.env.YTA_TEST_DOWNLOADS) {
   for (const name of ['downloads', 'music', 'videos']) app.setPath(name, process.env.YTA_TEST_DOWNLOADS);
 }
-// Cookies do login do YouTube, no formato que o yt-dlp lê (ver o bloco de login mais abaixo).
-const cookiesFile = path.join(app.getPath('userData'), 'youtube-cookies.txt');
+// Cookies do login no formato que o yt-dlp lê (ver o bloco de login mais abaixo): só na memória. No
+// disco quem os guarda é o perfil do navegador, cifrados. Até a 2.0.8 ficavam também num .txt legível.
+let loginCookies = null;
+const oldCookiesFile = path.join(app.getPath('userData'), 'youtube-cookies.txt');
+/** O yt-dlp só lê cookies de um arquivo: um por execução, apagado assim que ela termina. */
+function cookiesForRun(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `cookies-${randomUUID()}.txt`);
+  fs.writeFileSync(file, loginCookies || '# Netscape HTTP Cookie File\n');
+  return file;
+}
 
 /**
  * O yt-dlp precisa de um motor JavaScript para conversar direito com o YouTube. O próprio
@@ -49,28 +60,44 @@ function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
 
+/** Baixa o yt-dlp e confere com a soma publicada: um arquivo errado (página de login de um Wi-Fi,
+ * download cortado) ficaria no lugar dele para sempre. */
 async function downloadYtDlp() {
   fs.mkdirSync(binDir, { recursive: true });
-  const res = await fetch(YTDLP_URL);
-  if (!res.ok) throw new Error(`GitHub respondeu ${res.status}`);
+  const get = async (name) => {
+    const res = await fetch(`${YTDLP_RELEASE}/${name}`);
+    if (!res.ok) throw new Error(`GitHub respondeu ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  };
+  const [exe, sums] = await Promise.all([get('yt-dlp.exe'), get('SHA2-256SUMS')]);
+  const expected = /^([0-9a-f]{64})\s+yt-dlp\.exe\s*$/m.exec(sums.toString('utf8'))?.[1];
+  if (!expected || createHash('sha256').update(exe).digest('hex') !== expected) throw new Error('O yt-dlp chegou incompleto ou alterado.');
   const tmp = `${ytdlpPath}.tmp`;
-  fs.writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
+  fs.writeFileSync(tmp, exe);
   fs.renameSync(tmp, ytdlpPath);
 }
 
 const updateStamp = path.join(binDir, 'last-update-check');
 const UPDATE_EVERY = 12 * 60 * 60 * 1000;
+let updatingTool = null;
+/** Atualiza o yt-dlp (no máximo a cada 12 h). Pode rodar com downloads andando: ele confere a versão
+ * nova e troca o .exe renomeando. */
 function updateYtDlp() {
+  if (updatingTool) return updatingTool;
   try {
     if (Date.now() - fs.statSync(updateStamp).mtimeMs < UPDATE_EVERY) return Promise.resolve();
   } catch {}
-  return new Promise((resolve) => {
-    execFile(ytdlpPath, ['-U'], { windowsHide: true, timeout: 60_000 }, (err) => {
+  updatingTool = new Promise((resolve) => {
+    execFile(ytdlpPath, ['-U'], { windowsHide: true, timeout: 10 * 60_000 }, (err) => {
       if (!err) fs.writeFileSync(updateStamp, new Date().toISOString());
+      updatingTool = null;
       resolve();
     });
   });
+  return updatingTool;
 }
+/** O YTA passa semanas aberto na bandeja, e quando o YouTube muda só um yt-dlp novo volta a baixar. */
+const keepToolFresh = () => (toolReady ? updateYtDlp() : prepareTool());
 
 function prepareTool() {
   toolReady = (async () => {
@@ -80,7 +107,9 @@ function prepareTool() {
       fs.writeFileSync(updateStamp, new Date().toISOString()); // acabou de vir: é a versão mais nova
     } else {
       send('tool-status', { state: 'updating' });
-      await updateYtDlp(); // falha de rede aqui não impede o uso da versão local
+      // Falha de rede não impede o uso da versão local; internet lenta também não segura a fila
+      // (a atualização continua em segundo plano).
+      await Promise.race([updateYtDlp(), sleep(20_000)]);
     }
     send('tool-status', { state: 'ready' });
   })().catch((err) => {
@@ -98,6 +127,8 @@ function friendlyError(stderr) {
     .reverse()
     .find((l) => l.startsWith('ERROR:'));
   const raw = (line || stderr.trim().split(/\r?\n/).pop() || '').replace(/^ERROR:\s*(\[[^\]]+\]\s*[\w-]+:\s*)?/, '');
+  if (/no space left|errno 28\b/i.test(stderr)) return 'Sem espaço no disco.';
+  if (MISSING_PIECE.test(raw)) return INCOMPLETE;
   if (/\bdrm\b/i.test(raw)) return 'Protegido por DRM: este site não permite baixar o vídeo.';
   if (/private video/i.test(raw)) return 'O vídeo é privado.';
   if (/requested format is not available/i.test(raw)) return 'Este vídeo não tem áudio disponível nesse formato (pode ser mudo).';
@@ -124,6 +155,13 @@ const GENERIC_LOGIN = /login required|requires? (a )?log ?in|you need to log in|
 const LOGIN_ERRORS = new RegExp(`sign in to confirm|age-restricted|confirm your age|empty media response|rate-?limit|${GENERIC_LOGIN.source}`, 'i');
 /** A página não tem vídeo que o yt-dlp reconheça (aí vale tentar o arquivo que a extensão viu). */
 const NOT_FOUND = /unsupported url|no video could be found|no media found|no video formats/i;
+/**
+ * O servidor não entregou um pedaço do vídeo (com --abort-on-unavailable-fragments). "write to closed
+ * file" é o mesmo caso: o yt-dlp desistiu enquanto ainda gravava outro pedaço.
+ */
+const MISSING_PIECE = /fragment \d+ not found|write to closed file/i;
+const INCOMPLETE = 'O site não entregou o vídeo inteiro. Tente de novo mais tarde.';
+const MAX_MISSING = 3; // faltando até isto, vale salvar avisando; mais, não é o vídeo
 function needsLogin(stderr) {
   return LOGIN_ERRORS.test(stderr);
 }
@@ -162,8 +200,9 @@ const num = (v) => (v === undefined || v === 'NA' || v === 'N/A' ? null : Number
 /** Lê a saída linha a linha. */
 function onLines(stream, cb) {
   let buffer = '';
+  stream.setEncoding('utf8'); // um acento cortado entre dois blocos não vira "�"
   stream.on('data', (chunk) => {
-    buffer += chunk.toString('utf8');
+    buffer += chunk;
     const lines = buffer.split(/\r?\n/);
     buffer = lines.pop();
     lines.forEach(cb);
@@ -204,6 +243,18 @@ function uniqueFile(folder, name, ext) {
     candidate = path.join(folder, `${name} (${n})${dot}`);
   }
   return candidate;
+}
+
+/**
+ * Dá o nome final ao arquivo pronto e devolve o caminho em que ficou. O nome foi escolhido no começo;
+ * se nesse meio-tempo (uma pausa longa) apareceu outro arquivo com ele, sai como "Nome (2)": no
+ * Windows, renomear por cima apagaria o do usuário sem avisar.
+ */
+function moveInto(part, out) {
+  const { dir, name, ext } = path.parse(out);
+  const target = fs.existsSync(out) ? uniqueFile(dir, name, ext.slice(1)) : out;
+  fs.renameSync(part, target);
+  return target;
 }
 
 /**
@@ -256,14 +307,47 @@ function videoSelect(maxHeight) {
   return `(bv*${h}${NO_HLS},ba${NO_HLS})/b${h}${NO_HLS}/(bv*${h},ba)/b${h}/b`;
 }
 
-/** Etapa 1: yt-dlp baixa o(s) fluxo(s) para uma pasta de trabalho. */
-function fetchStreams(job, id, url, workDir, format, maxHeight, withLogin, referer, title = null) {
+/**
+ * Retomada de um download em pedaços: apaga o arquivo em montagem, e o yt-dlp o refaz com os pedaços
+ * guardados (--keep-fragments), sem baixar nada de novo. Continuar de onde ele anotou não serve: com 8
+ * pedaços ao mesmo tempo a anotação (.ytdl) pode estar à frente do arquivo, e o vídeo saía sem um trecho.
+ * Devolve quanto há em disco de cada arquivo: o yt-dlp não soma isso no andamento.
+ */
+async function rebuildFromPieces(workDir) {
+  const kept = {};
+  const files = fs.readdirSync(workDir);
+  for (const note of files.filter((f) => f.endsWith('.ytdl'))) {
+    const file = note.slice(0, -'.ytdl'.length);
+    const pieces = files.filter((f) => f.startsWith(`${file}.part-Frag`) && /\d$/.test(f));
+    if (!pieces.includes(`${file}.part-Frag1`)) continue; // nada baixado ainda, ou pausado numa versão anterior
+    // Recém-encerrado, o yt-dlp pode segurar o arquivo por um instante.
+    for (const f of [`${file}.part`, note]) await fs.promises.rm(path.join(workDir, f), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    const stats = await Promise.all(pieces.map((f) => fs.promises.stat(path.join(workDir, f))));
+    kept[file] = { count: pieces.length, bytes: stats.reduce((sum, s) => sum + s.size, 0) };
+  }
+  return kept;
+}
+
+/** Fluxo pronto: os pedaços dele já estão no arquivo e só ocupam espaço. */
+function dropPieces(file) {
+  const { dir, base } = path.parse(file);
+  for (const f of fs.readdirSync(dir)) if (f.startsWith(`${base}.part-Frag`)) fs.rm(path.join(dir, f), { force: true }, () => {});
+}
+
+/**
+ * Etapa 1: yt-dlp baixa o(s) fluxo(s) para uma pasta de trabalho. skipMissing: aceita até MAX_MISSING
+ * pedaços a menos (e conta quantos); sem ele, um pedaço que não vem é falha.
+ */
+async function fetchStreams(job, id, url, workDir, format, maxHeight, withLogin, referer, title = null, skipMissing = false) {
+  const kept = await rebuildFromPieces(workDir);
+  if (job.cancelled) throw new Cancelled();
   const video = format === 'video';
   // Capa: o Opus (Ogg) não guarda imagem pelo ffmpeg, então só M4A e MP3 pedem a miniatura.
   const cover = format === 'm4a' || format === 'mp3';
+  const jar = withLogin ? cookiesForRun(workDir) : null;
   const args = [
     ...jsRuntimeArgs,
-    ...(withLogin ? ['--cookies', cookiesFile] : []),
+    ...(jar ? ['--cookies', jar] : []),
     ...(referer ? ['--referer', referer] : []),
     '--no-playlist',
     '--no-simulate',
@@ -274,12 +358,18 @@ function fetchStreams(job, id, url, workDir, format, maxHeight, withLogin, refer
     // continua de onde parou; se mesmo assim falhar, runJob reinicia o processo, que retoma o .part.
     '--socket-timeout', '30',
     '--retries', '10',
-    '--retry-sleep', 'http:exp=1:10',
+    '--retry-sleep', `http:${TEST ? 0 : 'exp=1:10'}`,
     // O YouTube limita a velocidade por conexão (~15 MB/s no vídeo). Como o IDM: o arquivo vira
     // pedaços (dashy) e 8 são baixados ao mesmo tempo. Medido: 15 → 67 MB/s; 16 não ganha mais.
     '--extractor-args', 'youtube:formats=dashy',
     '--concurrent-fragments', '8',
-    '--fragment-retries', '10',
+    '--keep-fragments', // para retomar: ver rebuildFromPieces
+    // Pedaço recusado: 4 novas tentativas (~15 s) e para; runJob recomeça com um endereço novo. O padrão
+    // do yt-dlp é PULAR o pedaço e terminar "com sucesso": o vídeo saía sem um trecho, como "Concluído".
+    '--fragment-retries', '4',
+    '--retry-sleep', `fragment:${TEST ? 0 : 'exp=1:8'}`,
+    // --print cala os avisos; aqui eles dizem quais pedaços foram pulados.
+    skipMissing ? '--no-quiet' : '--abort-on-unavailable-fragments',
     ...(video
       ? ['-S', VIDEO_SORT, '-f', siteOf(url) === 'instagram' ? instagramVideoSelect(maxHeight) : videoSelect(maxHeight)]
       : ['-f', FORMATS[format].select]),
@@ -291,8 +381,8 @@ function fetchStreams(job, id, url, workDir, format, maxHeight, withLogin, refer
       ? ['--write-thumbnail', '--convert-thumbnails', 'jpg', '-o', `thumbnail:${path.join(workDir, '%(id).64B.thumb.%(ext)s')}`]
       : []),
     '--progress-template',
-    'download:YTA_PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s %(progress.eta)s',
-    '--print', 'before_dl:YTA_META %(.{id,extractor,title,description,uploader,channel,artist,duration,upload_date,webpage_url,acodec,vcodec,height,filesize,filesize_approx,thumbnail})j',
+    'download:YTA_PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s %(progress.eta)s %(progress.fragment_index)s %(progress.fragment_count)s',
+    '--print', 'before_dl:YTA_META %(.{id,extractor,title,description,uploader,channel,artist,duration,upload_date,webpage_url,acodec,vcodec,height,filesize,filesize_approx,thumbnail,filename})j',
     '--print', 'after_move:YTA_FILE %(filepath)s',
     url,
   ];
@@ -306,6 +396,8 @@ function fetchStreams(job, id, url, workDir, format, maxHeight, withLogin, refer
     job.child = child;
     let stderr = '';
     let meta = null;
+    let missing = 0; // pedaços pulados (skipMissing)
+    let unfinished = 0; // fluxos começados e ainda não gravados
     let current = null; // fluxo sendo baixado agora
     // Por item baixado, na ordem: um vídeo do YouTube é um item; um carrossel do Instagram, vários.
     const entries = []; // [{ meta, streams: [{ file, hasVideo, hasAudio, height }] }]
@@ -329,7 +421,9 @@ function fetchStreams(job, id, url, workDir, format, maxHeight, withLogin, refer
           acodec: m.acodec,
           // Tamanho que o YouTube informa para o formato; em pedaços o yt-dlp só estima o total.
           size: num(m.filesize) ?? num(m.filesize_approx),
+          kept: kept[path.basename(m.filename || '')],
         };
+        unfinished++;
         if (!meta) {
           meta = m;
           send('job-event', {
@@ -345,24 +439,44 @@ function fetchStreams(job, id, url, workDir, format, maxHeight, withLogin, refer
         if (current.hasVideo) send('job-event', { id, type: 'resolution', height: current.height });
         send('job-event', { id, type: 'progress', stage: 'download', part, percent: 0, done: 0, size: null, speed: null, eta: null });
       } else if (line.startsWith('YTA_PROGRESS ')) {
-        const [done, total, estimate, speed, eta] = line.slice('YTA_PROGRESS '.length).split(' ').map(num);
+        let [done, total, estimate, speed, eta, piece, pieces] = line.slice('YTA_PROGRESS '.length).split(' ').map(num);
         const known = current?.size;
+        const resumed = total === null && current?.kept;
+        if (resumed) {
+          done += resumed.bytes;
+          estimate = (done * pieces) / Math.max(piece, resumed.count);
+        }
         const size = total ?? known ?? estimate;
         const percent = done !== null && size ? Math.min(100, (done / size) * 100) : null;
         // Com o tamanho real, o tempo restante sai dele (a estimativa do yt-dlp oscila em pedaços).
-        const left = known && total === null && speed ? Math.max(0, (known - done) / speed) : eta;
+        const left = (known || resumed) && total === null && speed ? Math.max(0, (size - done) / speed) : eta;
         progress({ percent, done: done !== null && size ? Math.min(done, size) : done, size, speed, eta: left }, percent === 100);
       } else if (line.startsWith('YTA_FILE ') && current) {
         const { entry, ...stream } = current;
-        entry.streams.push({ ...stream, file: line.slice('YTA_FILE '.length) });
+        const file = line.slice('YTA_FILE '.length);
+        entry.streams.push({ ...stream, file });
+        unfinished--;
+        dropPieces(file);
+      } else if (/Skipping fragment \d+/.test(line) && ++missing > MAX_MISSING) {
+        killTree(child.pid);
       }
     });
-    child.stderr.on('data', (c) => (stderr = (stderr + c.toString('utf8')).slice(-20_000)));
-    child.on('error', (err) => reject(new Error(`Não foi possível iniciar o yt-dlp: ${err.message}`)));
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (c) => (stderr = (stderr + c).slice(-20_000)));
+    child.on('error', (err) => {
+      if (jar) fs.rmSync(jar, { force: true });
+      // Vale tentar de novo: o yt-dlp pode estar trocando o próprio .exe neste instante.
+      reject(Object.assign(new Error(`Não foi possível iniciar o yt-dlp: ${err.message}`), { retryable: true }));
+    });
     child.on('close', (code) => {
+      if (jar) fs.rmSync(jar, { force: true });
+      const got = entries.filter((e) => e.streams.length);
+      const missingPiece = MISSING_PIECE.test(stderr);
       if (job.cancelled) reject(new Cancelled());
-      else if (code === 0 && entries.some((e) => e.streams.length)) resolve({ entries: entries.filter((e) => e.streams.length) });
-      else reject(Object.assign(new Error(friendlyError(stderr)), { stderr, retryable: isRetryable(stderr), needsLogin: needsLogin(stderr) }));
+      else if (missing > MAX_MISSING) reject(Object.assign(new Error(INCOMPLETE), { keep: true }));
+      // Se a conexão caía no pedaço pulado, o yt-dlp termina com "erro" mesmo tendo gravado o resto.
+      else if (got.length && (code === 0 || (missing && !unfinished))) resolve({ entries: got, missing });
+      else reject(Object.assign(new Error(friendlyError(stderr)), { stderr, retryable: missingPiece || isRetryable(stderr), needsLogin: needsLogin(stderr), missingPiece }));
     });
   });
 }
@@ -419,23 +533,22 @@ function finish(job, id, { inputs, output, duration, copy, label }, out) {
       }
       if (key === 'progress' && value === 'end') progress({ percent: 100, speed, eta: 0 }, true);
     });
-    child.stderr.on('data', (c) => (stderr = (stderr + c.toString('utf8')).slice(-4000)));
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (c) => (stderr = (stderr + c).slice(-4000)));
     child.on('error', (err) => reject(new Error(`Não foi possível iniciar o ffmpeg: ${err.message}`)));
     child.on('close', (code) => {
       if (job.cancelled) return reject(new Cancelled());
       if (code !== 0) {
         const last = stderr.trim().split(/\r?\n/).pop() || '';
-        return reject(new Error(/permission denied/i.test(last)
-          ? 'Sem permissão para gravar na pasta escolhida.'
-          : /no space left/i.test(last)
-            ? 'Sem espaço no disco de destino.'
-            : `A gravação do ${label} falhou (${last || `código ${code}`}).`));
+        // keep: o problema é o destino, não o que foi baixado ("Tentar de novo" só grava outra vez).
+        if (/permission denied/i.test(last)) return reject(Object.assign(new Error('Sem permissão para gravar na pasta escolhida.'), { keep: true }));
+        if (/no space left/i.test(stderr)) return reject(Object.assign(new Error('Sem espaço no disco de destino.'), { keep: true }));
+        return reject(new Error(`A gravação do ${label} falhou (${last || `código ${code}`}).`));
       }
       try {
-        fs.renameSync(`${out}.part`, out);
-        resolve(out);
+        resolve(moveInto(`${out}.part`, out));
       } catch (err) {
-        reject(new Error(`Não foi possível salvar o arquivo: ${err.message}`));
+        reject(Object.assign(new Error(`Não foi possível salvar o arquivo: ${err.message}`), { keep: true }));
       }
     });
   });
@@ -572,7 +685,7 @@ async function runJob({ id, uid, key, prefix, url, folder, format, bitrate, maxH
       try {
         fetched = igItems
           ? await fetchInstagramItems(job, id, igItems, workDir, format, maxHeight)
-          : await fetchStreams(job, id, source, workDir, format, maxHeight, withLogin, usedMedia ? referer || url : null);
+          : await fetchStreams(job, id, source, workDir, format, maxHeight, withLogin, usedMedia ? referer || url : null, null, job.skipMissing);
         break;
       } catch (err) {
         if (!usedMedia && mediaUrl && /^https?:/i.test(mediaUrl) && NOT_FOUND.test(err.stderr || err.message)) {
@@ -602,6 +715,12 @@ async function runJob({ id, uid, key, prefix, url, folder, format, bitrate, maxH
           if (job.cancelled) throw new Cancelled();
           continue;
         }
+        if (err.missingPiece && attempt >= MAX_ATTEMPTS && !job.skipMissing) {
+          // Três tentativas e o servidor segue sem entregar um pedaço: salva sem ele, e a lista avisa.
+          job.skipMissing = true;
+          attempt--;
+          continue;
+        }
         if (err.needsLogin) err.loginKind = withLogin ? 'refused' : 'required';
         if (err instanceof Cancelled || !err.retryable || attempt >= MAX_ATTEMPTS) throw err;
         send('job-event', { id, type: 'retry', attempt: attempt + 1, max: MAX_ATTEMPTS });
@@ -618,9 +737,8 @@ async function runJob({ id, uid, key, prefix, url, folder, format, bitrate, maxH
       out = uniqueFile(folder, safeName(`${prefix || ''}${fileTitle(meta)}`), ext);
       reserved.add(out.toLowerCase());
       send('job-event', { id, type: 'target', file: out });
-      await finish(job, id, await plan(format, bitrate, streams, meta, Boolean(compat), coverFor(workDir, meta)), out);
+      files.push(await finish(job, id, await plan(format, bitrate, streams, meta, Boolean(compat), coverFor(workDir, meta)), out));
       reserved.delete(out.toLowerCase());
-      files.push(out);
       out = null;
     }
     // Fotos do Instagram: só copia para a pasta (nada a converter).
@@ -637,13 +755,16 @@ async function runJob({ id, uid, key, prefix, url, folder, format, bitrate, maxH
     // nesse meio-tempo baixaria tudo de novo ao reabrir).
     const cover = (first && coverFor(workDir, first)) || fetched.images?.[0]?.file || null;
     const thumb = cover ? await saveThumb(safeUid, cover) : null;
-    addHistory({ uid: safeUid, key, url, title: firstTitle || title || null, format, files, thumb, size: sizeOf(files), site: siteLabel(url) });
+    const missing = fetched.missing || undefined;
+    addHistory({ uid: safeUid, key, url, title: firstTitle || title || null, format, files, thumb, size: sizeOf(files), site: siteLabel(url), missing });
     const remote = !thumb && thumbUrl(first);
     if (remote) saveThumb(safeUid, remote).then((t) => t && setHistoryThumb(safeUid, t));
-    return { ok: true, file: files[0], files };
+    return { ok: true, file: files[0], files, missing };
   } catch (err) {
     if (out) fs.rmSync(`${out}.part`, { force: true });
     if (err instanceof Cancelled) return { ok: false, cancelled: true };
+    // Internet ou destino: guarda o que veio; "Tentar de novo" continua dali ("Tirar da lista" apaga).
+    if (err.retryable || err.keep) job.keepPartial = true;
     if (err.loginKind === 'refused') return { ok: false, error: 'O site recusou mesmo com login. Tente mais tarde.' };
     return { ok: false, error: err.message, needsLogin: err.loginKind === 'required' };
   } finally {
@@ -799,10 +920,10 @@ async function runFileJob({ id, uid, key, url, folder, title, fileName }) {
       }
     }
     if (job.cancelled) throw new Cancelled();
-    fs.renameSync(part, out);
-    accel.markOfTheWeb(out, { url: src, referer: opts.referer });
-    addHistory({ uid: safeUid, key, url, title: path.basename(out), format: 'file', files: [out], size: sizeOf([out]), site: siteLabel(url) });
-    return { ok: true, file: out, files: [out] };
+    const saved = moveInto(part, out);
+    accel.markOfTheWeb(saved, { url: src, referer: opts.referer });
+    addHistory({ uid: safeUid, key, url, title: path.basename(saved), format: 'file', files: [saved], size: sizeOf([saved]), site: siteLabel(url) });
+    return { ok: true, file: saved, files: [saved] };
   } catch (err) {
     if (job.cancelled) {
       if (!job.keepPartial && part) fs.rmSync(part, { force: true });
@@ -814,6 +935,7 @@ async function runFileJob({ id, uid, key, url, folder, title, fileName }) {
       ? 'Sem conexão com o site. Verifique a internet.'
       : /EACCES|EPERM/.test(err.code || '') ? 'Sem permissão para gravar na pasta.'
       : /ENOSPC/.test(err.code || '') ? 'Sem espaço no disco de destino.'
+      : err.disk ? 'Não deu para gravar no disco. Confira se ele ainda está conectado.'
       : err.message;
     return { ok: false, error: msg };
   } finally {
@@ -1032,7 +1154,7 @@ function progressUpdate(list) {
     w.webContents.send('progress-update', payload);
     const name = it.title || hostOf(it.url);
     w.setTitle(
-      it.phase === 'done' ? `Concluído · ${name}`
+      it.phase === 'done' ? `${it.missing ? 'Incompleto' : 'Concluído'} · ${name}`
       : it.phase === 'error' ? `Falhou · ${name}`
       : it.phase === 'paused' ? `Pausado · ${name}`
       : it.percent != null && ['download', 'convert'].includes(it.phase) ? `${Math.floor(it.percent)}% · ${name}`
@@ -1116,6 +1238,7 @@ const historyFile = path.join(app.getPath('userData'), 'history.json');
 const HISTORY_MAX = 1000;
 let history = null;
 let historyTimer = null;
+let historyChanged = false; // nesta sessão: só então vale regravar ao sair
 function loadHistory() {
   if (history) return history;
   try {
@@ -1138,21 +1261,23 @@ const writeChains = new Map();
 function writeJsonAtomic(file, data) {
   const run = async () => {
     const tmp = `${file}.tmp`;
-    await fs.promises.writeFile(tmp, JSON.stringify(data));
-    await fs.promises.rename(tmp, file);
+    // flush: no disco antes da troca (faltando luz logo depois, ele podia voltar vazio).
+    await fs.promises.writeFile(tmp, JSON.stringify(data), { flush: true });
+    if (!queueFrozen) await fs.promises.rename(tmp, file); // saindo: vale a gravação de flushToDisk
   };
   const next = (writeChains.get(file) || Promise.resolve()).then(run, run).catch((err) => console.warn('[gravação]', file, err.message));
   writeChains.set(file, next);
   return next;
 }
 function writeJsonAtomicSync(file, data) {
-  const tmp = `${file}.tmp`;
+  const tmp = `${file}.saindo`; // outro nome: a gravação assíncrona pode estar no meio da dela
   fs.writeFileSync(tmp, JSON.stringify(data));
   fs.renameSync(tmp, file);
 }
 
 /** Gravação agrupada e fora da thread principal (vários itens terminam juntos). */
 function saveHistory() {
+  historyChanged = true;
   clearTimeout(historyTimer);
   historyTimer = setTimeout(() => {
     historyTimer = null;
@@ -1197,11 +1322,12 @@ function checkHistory(keys) {
 /* ---------- Fila persistente (volta ao reabrir o app) ---------- */
 const queueFile = path.join(app.getPath('userData'), 'queue.json');
 let queuePending = null;
+let queueLast = null; // a mais recente desta sessão (o disco fica até 0,5 s atrás)
 let queueTimer = null;
 let queueFrozen = false; // saindo: os itens interrompidos viram "cancelado", e isso não pode ir para o disco
 function saveQueue(list) {
   if (queueFrozen) return;
-  queuePending = list;
+  queuePending = queueLast = list;
   if (queueTimer) return;
   queueTimer = setTimeout(() => {
     queueTimer = null;
@@ -1210,16 +1336,20 @@ function saveQueue(list) {
     writeJsonAtomic(queueFile, data);
   }, 500);
 }
-function flushQueue() {
-  if (!queuePending) return;
+/** Saindo: fila e histórico vão para o disco agora (as gravações agrupadas não terão tempo). */
+function flushToDisk() {
   clearTimeout(queueTimer);
-  queueTimer = null;
-  try {
-    writeJsonAtomicSync(queueFile, queuePending);
-  } catch {}
-  queuePending = null;
+  clearTimeout(historyTimer);
+  for (const [file, data] of [[queueFile, queueLast], [historyFile, historyChanged && history]]) {
+    try {
+      if (data) writeJsonAtomicSync(file, data);
+    } catch (err) {
+      bridge.log('[saída]', file, err.message);
+    }
+  }
 }
 function loadQueue() {
+  if (queueLast) return queueLast; // a janela recarregou
   try {
     const list = JSON.parse(fs.readFileSync(queueFile, 'utf8'));
     return Array.isArray(list) ? list : [];
@@ -1250,11 +1380,21 @@ async function listPlaylist(url) {
   if (!entries.length) throw new Error('A playlist está vazia ou é privada.');
   return { info, entries };
 }
+/** Consulta guardada por 10 min; falha não fica. Com o app aberto por dias, playlists crescem e
+ * transmissões ao vivo terminam (e viram vídeos que dá para baixar). */
+function remember(cache, url, ask) {
+  const hit = cache.get(url);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.result;
+  const result = ask();
+  cache.set(url, { at: Date.now(), result });
+  result.then((r) => r.ok || cache.delete(url));
+  return result;
+}
 /** Prévia de uma playlist: título, quantos vídeos e a miniatura do primeiro. */
 const playlistPreviews = new Map();
-function playlistPreview(url) {
-  if (playlistPreviews.has(url)) return playlistPreviews.get(url);
-  const p = listPlaylist(url)
+const playlistPreview = (url) => remember(playlistPreviews, url, () => askPlaylist(url));
+function askPlaylist(url) {
+  return listPlaylist(url)
     .then(({ info, entries }) => {
       const firstId = (entries[0].url.match(/[?&]v=([\w-]{11})/) || [])[1];
       return {
@@ -1265,12 +1405,7 @@ function playlistPreview(url) {
         thumbnail: firstId ? `https://i.ytimg.com/vi/${firstId}/mqdefault.jpg` : null,
       };
     })
-    .catch((err) => {
-      playlistPreviews.delete(url);
-      return { ok: false, error: err.message };
-    });
-  playlistPreviews.set(url, p);
-  return p;
+    .catch((err) => ({ ok: false, error: err.message }));
 }
 function expandPlaylist(url, folder) {
   return (async () => {
@@ -1282,23 +1417,25 @@ function expandPlaylist(url, folder) {
   })().catch((err) => ({ ok: false, error: err.message }));
 }
 
-/** Resoluções que o vídeo tem agora (consulta de ~3 s; guardada por vídeo durante a sessão). */
+/** O que o vídeo tem agora: resoluções, tamanhos, título (consulta de ~3 s). */
 const probes = new Map();
-function probe(url) {
-  if (probes.has(url)) return probes.get(url);
-  const p = (async () => {
+const probe = (url) => remember(probes, url, () => askVideo(url));
+function askVideo(url) {
+  return (async () => {
     if (!toolReady) prepareTool();
     await toolReady;
     const ask = (withLogin) =>
       new Promise((resolve, reject) => {
+        const jar = withLogin ? cookiesForRun(workRoot) : null;
         execFile(
           ytdlpPath,
-          [...jsRuntimeArgs, ...(withLogin ? ['--cookies', cookiesFile] : []), '--no-playlist', '--no-warnings', '--encoding', 'utf-8', '-J', url],
+          [...jsRuntimeArgs, ...(jar ? ['--cookies', jar] : []), '--no-playlist', '--no-warnings', '--encoding', 'utf-8', '-J', url],
           { windowsHide: true, maxBuffer: 256 * 1024 * 1024, timeout: 60_000, env: ytdlpEnv },
-          (err, stdout, stderr) =>
-            err
-              ? reject(Object.assign(new Error(friendlyError(stderr || err.message)), { needsLogin: needsLogin(stderr || '') }))
-              : resolve(stdout),
+          (err, stdout, stderr) => {
+            if (jar) fs.rmSync(jar, { force: true });
+            if (!err) return resolve(stdout);
+            reject(Object.assign(new Error(friendlyError(stderr || err.message)), { needsLogin: needsLogin(stderr || '') }));
+          },
         );
       });
     const json = await ask(false).catch((err) => {
@@ -1345,12 +1482,7 @@ function probe(url) {
       videoSizes,
       count: many?.length || 1,
     };
-  })().catch((err) => {
-    probes.delete(url); // falha não fica guardada
-    return { ok: false, error: err.message };
-  });
-  probes.set(url, p);
-  return p;
+  })().catch((err) => ({ ok: false, error: err.message }));
 }
 
 /*
@@ -1530,7 +1662,7 @@ function instagramItems(raw, owner, useCode) {
 
 /** media/ID/info com os cookies do login. */
 async function instagramApi(pk) {
-  const rows = fs.readFileSync(cookiesFile, 'utf8').split(/\r?\n/).filter((l) => l && !l.startsWith('#')).map((l) => l.split('\t')).filter((c) => /instagram\.com$/.test(c[0]));
+  const rows = (loginCookies || '').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split('\t')).filter((c) => /instagram\.com$/.test(c[0]));
   const res = await fetch(`https://www.instagram.com/api/v1/media/${pk}/info/`, {
     headers: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36',
@@ -1659,10 +1791,9 @@ async function fetchInstagramItems(job, id, items, workDir, format, maxHeight) {
   return { entries, images };
 }
 
-/** Grava os cookies do perfil do YTA (só tem os sites em que você entrou) no formato do yt-dlp. */
-function writeCookiesFile(cookies) {
-  const mine = cookies;
-  const lines = mine.map((c) => {
+/** Os cookies do perfil do YTA (só tem os sites em que você entrou) no formato do yt-dlp. */
+function netscapeCookies(cookies) {
+  const lines = cookies.map((c) => {
     const domain = c.domain;
     return [
       domain,
@@ -1674,7 +1805,7 @@ function writeCookiesFile(cookies) {
       c.value,
     ].join('\t');
   });
-  fs.writeFileSync(cookiesFile, ['# Netscape HTTP Cookie File', ...lines, ''].join('\n'), { mode: 0o600 });
+  return ['# Netscape HTTP Cookie File', ...lines, ''].join('\n');
 }
 
 const hasLogin = (cookies, site) =>
@@ -1687,7 +1818,7 @@ const refreshedAt = {};
 let browserBusy = Promise.resolve(); // um perfil só abre uma vez por vez
 function freshCookies(site) {
   if (refreshing[site]) return refreshing[site];
-  if (Date.now() - (refreshedAt[site] || 0) < 60_000 && fs.existsSync(cookiesFile)) return Promise.resolve();
+  if (Date.now() - (refreshedAt[site] || 0) < 60_000 && loginCookies) return Promise.resolve();
   const run = browserBusy.then(async () => {
     const exe = loginInfo()?.exe || findBrowser()?.exe;
     if (!exe || !fs.existsSync(exe)) throw new Error('O navegador do login não foi encontrado. Entre de novo.');
@@ -1698,7 +1829,7 @@ function freshCookies(site) {
     if (!SITES[site] && !hasDomainCookies(cookies, site)) {
       throw Object.assign(new Error(`Este site exige login. Entre na sua conta de ${site} pelo YTA e tente de novo.`), { loginKind: 'required' });
     }
-    writeCookiesFile(cookies);
+    loginCookies = netscapeCookies(cookies);
     refreshedAt[site] = Date.now();
   });
   browserBusy = run.catch(() => {});
@@ -1735,7 +1866,7 @@ function openLogin(extraUrl) {
     const sites = loggedSites(cookies);
     const extraOk = extraUrl && !SITES[siteOf(extraUrl)] && hasDomainCookies(cookies, siteOf(extraUrl));
     if (!Object.values(sites).some(Boolean) && !extraOk) return { loggedIn: isLoggedIn(), sites: loginInfo()?.sites || {}, error: 'O login não foi concluído.' };
-    writeCookiesFile(cookies);
+    loginCookies = netscapeCookies(cookies);
     for (const site of Object.keys(sites)) if (sites[site]) refreshedAt[site] = Date.now();
     fs.writeFileSync(loginInfoFile, JSON.stringify({ browser: browser.name, exe: browser.exe, sites }));
     return { loggedIn: true, sites, extraOk: Boolean(extraOk), browser: browser.name };
@@ -1749,9 +1880,12 @@ function openLogin(extraUrl) {
 }
 
 async function logout() {
-  fs.rmSync(cookiesFile, { force: true });
+  loginCookies = null;
   fs.rmSync(loginInfoFile, { force: true });
-  fs.rmSync(loginProfile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  await browserBusy; // o navegador escondido pode estar com o perfil aberto, renovando os cookies
+  loginCookies = null;
+  // Um perfil de navegador tem centenas de MB: apagado sem travar o app enquanto isso.
+  await fs.promises.rm(loginProfile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   return { loggedIn: false, sites: {} };
 }
 
@@ -1792,9 +1926,13 @@ function setupUpdater() {
   }
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = !updaterTest;
-  autoUpdater.on('update-available', (info) =>
-    setUpdate({ state: 'downloading', version: info.version, percent: 0, notes: releaseNotesText(info.releaseNotes) }),
-  );
+  // A cada conferência (4 h) os eventos se repetem para a versão que já está baixada: não volta para
+  // "baixando" nem avisa de novo.
+  let announced = null;
+  autoUpdater.on('update-available', (info) => {
+    if (updateState.state === 'ready' && updateState.version === info.version) return;
+    setUpdate({ state: 'downloading', version: info.version, percent: 0, notes: releaseNotesText(info.releaseNotes) });
+  });
   autoUpdater.on('download-progress', (p) => setUpdate({ ...updateState, state: 'downloading', percent: p.percent }));
   // Conferiu e não há versão nova: os Ajustes dizem "Em dia" (sem conferir, não afirmam nada).
   autoUpdater.on('update-not-available', () => {
@@ -1802,6 +1940,8 @@ function setupUpdater() {
   });
   autoUpdater.on('update-downloaded', (info) => {
     setUpdate({ state: 'ready', version: info.version, notes: releaseNotesText(info.releaseNotes) });
+    if (announced === info.version) return;
+    announced = info.version;
     // YTA só na bandeja: avisa; o clique abre a janela, que já mostra a tela da atualização.
     if (!win || win.isDestroyed() || !win.isVisible()) {
       bridge.notify('Nova versão do YTA', `A versão ${info.version} está pronta para instalar.`, () => bridge.showWindow());
@@ -1831,6 +1971,29 @@ function cancelJob(id) {
   job.abort?.(); // acelerador: derruba as conexões
   if (isAlive(job.child)) killTree(job.child.pid);
 }
+/** Para tudo guardando os pedaços: a fila salva volta e continua deles. */
+function suspendJobs() {
+  for (const [id, job] of jobs) {
+    job.keepPartial = true;
+    cancelJob(id);
+  }
+}
+
+/**
+ * A fila mora na janela: se o processo dela cair, o YTA ficava na bandeja sem responder a nada. Os
+ * downloads param guardando o que veio, a página recarrega e a fila volta, como ao reabrir o app.
+ */
+let lastCrash = 0;
+async function reviveWindow(reason) {
+  bridge.log('[janela] caiu:', reason);
+  const again = Date.now() - lastCrash < 30_000;
+  lastCrash = Date.now();
+  rendererReady = false; // os pedidos da extensão esperam a página nova
+  suspendJobs();
+  if (again) await sleep(30_000); // caindo em sequência, não recarrega sem parar
+  for (let i = 0; jobs.size && i < 100; i++) await sleep(100); // os processos antigos soltam os arquivos
+  if (win && !win.isDestroyed()) loadApp();
+}
 
 /*
  * Cores da moldura (2.0): a barra de título é do app (titleBarStyle "hidden"); o Windows só
@@ -1851,6 +2014,7 @@ nativeTheme.on('updated', () => {
   }
 });
 
+const loadApp = () => win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
 function createWindow() {
   const c = chromeColors();
   win = new BrowserWindow({
@@ -1879,9 +2043,11 @@ function createWindow() {
   bridge.hideOnClose(win);
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  win.webContents.on('render-process-gone', (_e, { reason }) => reason !== 'clean-exit' && !queueFrozen && reviveWindow(reason));
+  loadApp();
   win.webContents.once('did-finish-load', () => {
     prepareTool();
+    setInterval(keepToolFresh, 60 * 60_000);
     setupUpdater();
   });
 }
@@ -1991,30 +2157,34 @@ if (!bridge.claimSingleInstance()) app.exit(0); // já há um YTA aberto: o pedi
 app.setAppUserModelId('local.yta'); // notificações do Windows com o nome e o ícone do app
 
 app.whenReady().then(() => {
-  // Pastas de trabalho com mais de 3 dias são sobras; as recentes podem ser retomadas pela fila.
+  // Pastas de trabalho com mais de 3 dias são sobras, menos as dos itens que seguem na fila (pausados
+  // há dias): são os pedaços, e o acesso do navegador, de que "Retomar" precisa.
+  const waiting = new Set(loadQueue().map((it) => it?.uid));
   fs.promises
     .readdir(workRoot, { withFileTypes: true })
     .then((dirs) =>
       Promise.all(
         dirs.map(async (d) => {
           const p = path.join(workRoot, d.name);
+          // Cookies de uma execução que o Windows matou no meio (desligamento, queda de luz).
+          const inside = d.isDirectory() ? (await fs.promises.readdir(p)).map((f) => path.join(p, f)) : [p];
+          await Promise.all(inside.filter((f) => /[\\/]cookies-[\w-]+\.txt$/.test(f)).map((f) => fs.promises.rm(f, { force: true })));
+          if (!d.isDirectory() || waiting.has(d.name)) return;
           const { mtimeMs } = await fs.promises.stat(p);
           if (Date.now() - mtimeMs > 3 * 24 * 60 * 60 * 1000) await discardWork(d.name); // e o .part do acelerador
         }),
       ),
     )
     .catch(() => {});
+  fs.rm(oldCookiesFile, { force: true }, () => {});
   // Login por janela embutida da versão anterior (o Google bloqueava); não é mais usado.
   fs.rm(path.join(app.getPath('userData'), 'Partitions', 'youtube-login'), { recursive: true, force: true }, () => {});
   createWindow();
   bridge.init({ getWin: () => win, probe, capture: captureDownload, askDownload, openProgress, hasProgress, progressUpdate, discardWork, rendererReady: () => rendererReady });
 });
 app.on('before-quit', () => {
-  for (const [id, job] of jobs) {
-    job.keepPartial = true; // a fila volta ao reabrir e retoma destes pedaços
-    cancelJob(id);
-  }
-  flushQueue();
+  suspendJobs(); // a fila volta ao reabrir e retoma destes pedaços
+  flushToDisk();
   queueFrozen = true;
 });
 app.on('window-all-closed', () => {

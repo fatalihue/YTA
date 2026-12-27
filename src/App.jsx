@@ -30,6 +30,7 @@ function isFileLink(url) {
 // Downloads em geral (acelerador) têm as suas 3 vagas: um vídeo longo não segura um arquivo.
 const PARALLEL = 3;
 const HISTORY_SHOWN = 300; // o histórico guarda 1.000; a lista mostra os mais recentes
+const DONE_KEPT = 100; // concluídos que ficam na fila (a janela de andamento e a extensão ainda os consultam)
 
 /** ID do vídeo, para não enfileirar o mesmo vídeo duas vezes. */
 function videoKey(url) {
@@ -92,7 +93,8 @@ function save(key, value) {
   }
 }
 
-let nextId = 1;
+// Pela hora: se a janela cair e recarregar, os números novos não se confundem com os de antes.
+let nextId = Date.now();
 
 export default function App() {
   const [text, setText] = useState('');
@@ -205,7 +207,7 @@ export default function App() {
     const offTool = api.onToolStatus(setTool);
     refreshPrefs();
     const offPrefs = api.onPrefsChanged(refreshPrefs);
-    // A extensão "conectada" muda sozinha (último contato < 90 s): relê de vez em quando.
+    // A extensão "conectada" muda sozinha (último contato < 150 s): relê de vez em quando.
     const prefsTimer = setInterval(refreshPrefs, 30_000);
     refreshHistory();
     const offHistory = api.onHistoryChanged(refreshHistory);
@@ -308,7 +310,7 @@ export default function App() {
           done: it.progress?.done ?? null, size: it.progress?.size ?? null, speed: it.progress?.speed ?? null,
           eta: it.progress?.eta ?? null, conns: it.progress?.conns ?? null, height: it.height || null,
           peakConns: it.peakConns || null, activeMs: it.activeMs || null, // no fim: máximo de conexões e tempo ativo
-          files: it.files || null, folder: it.folder || null, pausing: Boolean(it.pausing), retry: it.retry ? (it.retry.browser ? 'browser' : 'other') : null,
+          files: it.files || null, missing: it.missing || null, folder: it.folder || null, pausing: Boolean(it.pausing), retry: it.retry ? (it.retry.browser ? 'browser' : 'other') : null,
           thumb: it.thumb || null,
         })),
       );
@@ -357,7 +359,14 @@ export default function App() {
           const finishedAt = Date.now();
           // Tempo ativo, somado entre pausas: a janela de andamento mostra a média e a duração no fim.
           patch(item.id, (it) => ({ activeMs: (it.activeMs || 0) + (finishedAt - startedAt) }));
-          if (r.ok) patch(item.id, { phase: 'done', file: r.file, files: r.files || [r.file], retry: null, finishedAt });
+          if (r.ok) {
+            patch(item.id, { phase: 'done', file: r.file, files: r.files || [r.file], missing: r.missing, retry: null, finishedAt });
+            // O histórico mostra os concluídos: aberto por semanas, o app não carrega todos na fila.
+            setItems((list) => {
+              const extra = list.filter((it) => it.phase === 'done').slice(0, -DONE_KEPT);
+              return extra.length ? list.filter((it) => !extra.includes(it)) : list;
+            });
+          }
           else if (r.cancelled && wasPausing) patch(item.id, { phase: 'paused', pausing: false, retry: null });
           else if (r.cancelled) patch(item.id, { phase: 'cancelled', retry: null, finishedAt });
           else patch(item.id, { phase: 'error', error: r.error, needsLogin: Boolean(r.needsLogin), retry: null, finishedAt });
@@ -706,15 +715,16 @@ export default function App() {
     const r = await login(item.url);
     if (r.extraOk || (known && r.loggedIn)) retry(item);
   }
-  // Arquivo com erro guarda os pedaços para "Tentar de novo"; tirar da lista os apaga.
-  const dropWork = (it) => it.kind === 'file' && it.phase === 'error' && it.uid && api.discardWork(it.uid);
+  // Falha guarda os pedaços para "Tentar de novo"; tirar da lista os apaga.
+  const dropWork = (it) => it.phase === 'error' && it.uid && api.discardWork(it.uid);
   const remove = (item) => {
     dropWork(item);
     setItems((list) => list.filter((it) => it.id !== item.id));
   };
+  const failed = (it) => it.phase === 'error' || it.phase === 'cancelled';
   function clearFailed() {
-    itemsRef.current.filter((it) => !PENDING.includes(it.phase)).forEach(dropWork);
-    setItems((list) => list.filter((it) => PENDING.includes(it.phase)));
+    itemsRef.current.filter(failed).forEach(dropWork);
+    setItems((list) => list.filter((it) => !failed(it)));
   }
   function confirmClearHistory() {
     setNotice({
@@ -776,7 +786,10 @@ export default function App() {
     remove,
     reveal: (entry) => api.reveal((entry.files || []).find(Boolean)),
     open: (entry) => api.openFile((entry.files || []).find(Boolean)),
-    again: (entry) => addItems([makeItem(entry.url, { format: entry.format, title: entry.title, thumb: entry.thumbUrl })]),
+    again: (entry) =>
+      isPending(entry.url, entry.format)
+        ? setNotice({ text: 'Este link já está na fila.' })
+        : addItems([makeItem(entry.url, { format: entry.format, title: entry.title, thumb: entry.thumbUrl })]),
     copy: (entry) => {
       api.clipboardWrite(entry.url);
       lastClip.current = entry.url; // não oferece de volta o que acabou de copiar
@@ -810,9 +823,9 @@ export default function App() {
       .map((it) => ({
         type: 'history',
         at: it.finishedAt || Date.now(),
-        entry: { uid: it.uid, url: it.url, title: it.title, format: it.format, files: it.files, at: it.finishedAt || Date.now(), thumbUrl: it.thumb, site: it.site },
+        entry: { uid: it.uid, url: it.url, title: it.title, format: it.format, files: it.files, missing: it.missing, at: it.finishedAt || Date.now(), thumbUrl: it.thumb, site: it.site },
       })),
-    ...items.filter((it) => it.phase === 'error' || it.phase === 'cancelled').map((it) => ({ type: 'item', at: it.finishedAt || Date.now(), item: it })),
+    ...items.filter(failed).map((it) => ({ type: 'item', at: it.finishedAt || Date.now(), item: it })),
   ]
     .filter((r) => (r.type === 'item' ? matches(r.item.title, r.item.url) : matches(r.entry.title, r.entry.url)))
     .concat(historyRows)
@@ -820,7 +833,7 @@ export default function App() {
   const speed = active.reduce((sum, it) => sum + (it.phase === 'download' && it.progress?.speed ? it.progress.speed : 0), 0);
   const canPause = items.some((it) => it.phase === 'queued' || (ACTIVE.includes(it.phase) && !it.pausing));
   const canResume = items.some((it) => it.phase === 'paused');
-  const hasFailed = items.some((it) => ['error', 'cancelled', 'done'].includes(it.phase));
+  const hasFailed = items.some(failed);
 
   const status =
     tool.state === 'installing'
@@ -943,6 +956,8 @@ export default function App() {
                 setFormat={setFormat}
                 maxHeight={maxHeight}
                 setMaxHeight={setMaxHeight}
+                bitrate={bitrate}
+                compat={compat}
                 folder={format === 'video' ? folderVideo : folderAudio}
                 fileFolder={prefs?.fileFolder}
                 onChooseFolder={chooseFolder}

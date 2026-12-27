@@ -9,6 +9,18 @@
   if (window.__ytaButton) return;
   window.__ytaButton = true;
 
+  // A extensão recarrega a cada versão do YTA e põe este script de novo nas páginas já abertas. O
+  // antigo perde a ligação com ela (chrome.runtime.id some) e se retira assim que percebe.
+  const life = new AbortController();
+  const { signal } = life; // os ouvintes da página vão embora com ele
+  const orphan = () => !chrome.runtime?.id;
+  function retire() {
+    life.abort();
+    vanish();
+    host.remove();
+  }
+  for (const old of document.querySelectorAll('yta-overlay')) old.remove();
+
   // Site da aba (dentro de um player embutido, o da página que o contém): é o que "Não mostrar
   // neste site" guarda.
   const topHost = (() => {
@@ -32,7 +44,7 @@
       if (!enabled) {
         closeMenu();
         video = null;
-        host.style.display = 'none';
+        vanish();
       }
     }
   });
@@ -44,7 +56,14 @@
     { key: 'opus', label: 'Áudio Opus' },
     { key: 'mp3', label: 'Áudio MP3' },
   ];
-  const ask = (msg) => chrome.runtime.sendMessage(msg).catch(() => null);
+  const ask = async (msg) => {
+    try {
+      return await chrome.runtime.sendMessage(msg);
+    } catch {
+      if (orphan()) retire();
+      return null;
+    }
+  };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   /* ---------- Qual é o link "deste" vídeo ---------- */
@@ -182,8 +201,6 @@
       <button class="x" aria-label="Esconder neste vídeo"></button>
     </div>
     <div class="menu" role="menu" aria-label="Formato" hidden></div>`;
-  document.documentElement.appendChild(host);
-
   const $ = (s) => root.querySelector(s);
   const pill = $('.pill');
   const mainBtn = $('.main');
@@ -199,7 +216,7 @@
     if (!e.isTrusted) return;
     if (video) hidden.add(video);
     closeMenu();
-    host.style.display = 'none';
+    vanish();
   });
 
   let choice = { format: 'm4a', maxHeight: null, compat: false };
@@ -233,10 +250,6 @@
       render();
     }
   }
-  // Barato: só roda com o botão visível.
-  setInterval(() => {
-    if (host.style.display === 'block') refreshUrl();
-  }, 400);
 
   /** Destaque do Instagram: o endereço é do destaque inteiro (não muda ao passar os itens). */
   const isHighlight = () => isInstagram && /^\/stories\/highlights\//.test(location.pathname);
@@ -244,16 +257,28 @@
   const hidden = new WeakSet(); // vídeos em que o usuário escolheu "Esconder neste vídeo"
   const jobs = new Map(); // url → { id, phase, percent, part, copy, error }
 
+  // Este script roda em todo quadro de toda página: o botão só entra nela quando aparece pela primeira
+  // vez, e o relógio que confere o link só anda com ele à vista.
+  let timer = 0;
+  function appear() {
+    if (!host.isConnected) document.documentElement.appendChild(host);
+    host.style.display = 'block';
+    timer ||= setInterval(refreshUrl, 400);
+  }
+  function vanish() {
+    host.style.display = 'none';
+    clearInterval(timer);
+    timer = 0;
+  }
   function place() {
     if (!video || !video.isConnected) return hide();
     const r = video.getBoundingClientRect();
     if (r.width < MIN_W || r.height < MIN_H || r.bottom < 0 || r.top > innerHeight) return hide();
-    host.style.display = 'block';
+    appear();
     host.style.transform = `translate(${Math.max(4, r.left + 12)}px, ${Math.max(4, r.top + 12)}px)`;
   }
   function hide() {
-    if (menuOpen()) return;
-    host.style.display = 'none';
+    if (!menuOpen()) vanish();
   }
 
   let ticking = false;
@@ -266,6 +291,7 @@
     (e) => {
       // Só o mouse de verdade: uma página não pode mover o botão nem baixar sem o usuário.
       if (!enabled || !e.isTrusted || (!videos.length && !video && !isYouTube)) return;
+      if (orphan()) return retire();
       pointer = { x: e.clientX, y: e.clientY };
       if (ticking) return;
       ticking = true;
@@ -294,7 +320,7 @@
         place();
       });
     },
-    { passive: true },
+    { passive: true, signal },
   );
   /*
    * O que está sob o ponteiro. No YouTube, numa miniatura, é a própria miniatura (o link): a
@@ -322,8 +348,8 @@
     }
     return null;
   }
-  addEventListener('scroll', () => place(), { passive: true, capture: true });
-  addEventListener('resize', () => place(), { passive: true });
+  addEventListener('scroll', () => place(), { passive: true, capture: true, signal });
+  addEventListener('resize', () => place(), { passive: true, signal });
 
   /* ---------- Estado do botão ---------- */
 
@@ -367,6 +393,7 @@
         return paint(ring(pct), `${what}${num}`, `${what}; abrir o YTA`, true);
       }
       case 'done':
+        if (job.missing) return paint(`<span class="muted">${ICON.alert}</span>`, 'Salvo incompleto<span class="vr"></span>Abrir pasta', 'Salvo, mas o site não entregou o vídeo inteiro. Abrir a pasta');
         return paint(`<span class="ok">${ICON.check}</span>`, '<span class="ok">Salvo</span><span class="vr"></span>Abrir pasta', 'Salvo. Abrir a pasta');
       case 'error':
         return paint(
@@ -439,13 +466,13 @@
     for (;;) {
       await sleep(1000);
       const job = jobs.get(url);
-      if (!job?.id) return;
+      if (!job?.id || signal.aborted) return;
       const s = await ask({ type: 'status', id: job.id });
       if (!s) continue;
       // Recém-pedido, o YTA pode ainda não ter contado o item: "sumiu" só vale depois de ele aparecer
       // (ou de alguns segundos sem aparecer).
       if (s.phase === 'gone' && !job.seen && ++misses < 6) continue;
-      jobs.set(url, { ...job, seen: true, phase: s.phase, percent: s.percent, part: s.part, copy: s.copy, error: s.error });
+      jobs.set(url, { ...job, seen: true, phase: s.phase, percent: s.percent, part: s.part, copy: s.copy, error: s.error, missing: s.missing });
       if (url === videoUrl) render();
       if (['done', 'error', 'cancelled', 'gone', 'offline'].includes(s.phase)) return;
     }
@@ -554,7 +581,7 @@
         const { hiddenSites = [] } = await chrome.storage.sync.get('hiddenSites');
         await chrome.storage.sync.set({ hiddenSites: [...new Set([...hiddenSites, topHost])] });
         closeMenu();
-        host.style.display = 'none';
+        vanish();
       }, 'soft'),
     );
     if (focused) menu.querySelector(`[data-key="${focused}"]`)?.focus();
@@ -575,10 +602,14 @@
   });
   // detail 0 = ativado pelo teclado: o foco entra no menu.
   arrowBtn.addEventListener('click', (e) => e.isTrusted && (menuOpen() ? closeMenu() : openMenu(e.detail === 0)));
-  document.addEventListener('keydown', (e) => e.key === 'Escape' && closeMenu());
-  document.addEventListener('pointerdown', (e) => {
-    if (!e.composedPath().includes(host)) closeMenu();
-  });
+  document.addEventListener('keydown', (e) => e.key === 'Escape' && closeMenu(), { signal });
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (!e.composedPath().includes(host)) closeMenu();
+    },
+    { signal },
+  );
 
   // Clique direito "Baixar com o YTA" com o app fechado: abre e tenta de novo.
   chrome.runtime.onMessage.addListener((msg) => {

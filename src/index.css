@@ -210,6 +210,13 @@
   &:disabled { color: var(--color-text-disabled); cursor: default; }
 }
 
+/* Linha de lista longa: fora da vista não é montada nem pintada (com 1.000 na fila, a janela gastava
+   22 % de um núcleo a cada passo do andamento). A altura é a de uma linha comum, até ser medida. */
+@utility row-lazy {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+
 /* ── Base ─────────────────────────────────────────────────────────────────── */
 html, body, #root {
   height: 100%;

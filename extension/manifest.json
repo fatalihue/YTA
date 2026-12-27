@@ -25,6 +25,7 @@
     "alarms",
     "storage",
     "contextMenus",
+    "scripting",
     "webRequest",
     "downloads",
     "cookies"

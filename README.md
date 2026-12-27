@@ -76,7 +76,8 @@ fechado, ela o abre pelo `yta://` (o Chrome pergunta "Abrir o YTA?" na primeira 
 → "Conectar extensão do navegador…"). Ele copia o caminho da pasta da extensão
 (`%APPDATA%\yta\extension`); em `chrome://extensions` (ou `edge://extensions`) ative o
 "Modo do desenvolvedor" → "Carregar sem compactação" → cole o caminho. A pasta é atualizada pelo
-próprio YTA a cada versão e a extensão se recarrega sozinha.
+próprio YTA a cada versão e a extensão se recarrega sozinha; as páginas que já estavam abertas recebem
+o botão novo sem precisar recarregar (é para isso a permissão `scripting`).
 
 **Segurança:** o YTA escuta só em `127.0.0.1` e só aceita pedidos da extensão (cabeçalho próprio,
 que páginas comuns não conseguem enviar, e origem `chrome-extension://` com o ID fixo dela).
@@ -144,15 +145,17 @@ npm install
 npm start                      # compila e abre o app
 npm run dist                   # gera release/YTA-Setup-x.y.z.exe + latest.yml (sem publicar)
 npm run icons                  # regera os ícones (exe/atalhos .ico, bandeja, notificação, extensão)
-npm test                       # compila e testa tudo num perfil isolado (~30 s; abre o Edge fora da tela)
+npm test                       # compila e testa tudo num perfil isolado (~50 s; abre o Edge fora da tela)
 npm run ffmpeg                 # baixa o ffmpeg fixado para vendor/ (start e dist já chamam)
 
 npm version patch              # sobe a versão (commit + tag)
 npm run release -- "- Novidade 1" "- Novidade 2"
 ```
 
-`npm test` (`scripts/test.mjs`) confere a janela, as conversões, o atualizador e a extensão no Edge, e
-no fim compara o estado do YTA instalado com o de antes; as capturas ficam em `test-results/`. Por
+`npm test` (`scripts/test.mjs`) confere a janela, as conversões (inclusive com um servidor que recusa
+ou derruba pedaços do vídeo: conta os quadros do arquivo), a retomada, a queda da janela, o atualizador e
+a extensão no Edge, e no fim compara o estado do YTA instalado com o de antes; as capturas ficam em
+`test-results/`. Por
 baixo, o app de desenvolvimento abre num perfil isolado: `YTA_TEST_USERDATA`
 (histórico, fila, ajustes, localStorage) e `YTA_TEST_DOWNLOADS` (Downloads, Música e Vídeos). Para a
 tela de atualização, `YTA_UPDATE_URL` aponta para um feed em localhost: baixa para
@@ -222,8 +225,8 @@ título da página — o mesmo truque do IDM.
 - Muitos sites exigem conta (Vimeo, Reddit…): "Entrar e tentar de novo" abre o site na janela de
   login do YTA; entre e feche a janela.
 - Serviços com **DRM** (Netflix, Prime Video, Disney+, Spotify, Globoplay…) não dá para baixar.
-- Extratores do yt-dlp às vezes quebram quando um site muda; o yt-dlp é atualizado a cada abertura
-  do YTA e as correções chegam sozinhas.
+- Extratores do yt-dlp às vezes quebram quando um site muda; o YTA atualiza o yt-dlp ao abrir e a cada
+  12 h com ele aberto, e as correções chegam sozinhas.
 
 ## Instagram
 
@@ -258,18 +261,24 @@ do mesmo IP) ou exige login por restrição de idade; o Instagram exige login pa
 só do YTA, com abas do YouTube e do Instagram (e do site do item, quando vem de "Entrar e tentar
 de novo"; dá para abrir qualquer outro site nessa janela): entre nas contas que quiser e feche-a. O login fica
 nesse perfil, sem mexer no seu navegador, e é usado **apenas** quando o site exige: o app reabre o
-perfil invisível, renova os cookies e o item tenta de novo sozinho. "Sair" apaga o perfil e os
-cookies.
+perfil invisível, renova os cookies e o item tenta de novo sozinho. No disco, os cookies ficam só nesse
+perfil, cifrados pelo navegador; o yt-dlp os recebe num arquivo temporário, apagado assim que ele
+termina. "Sair" apaga o perfil e os cookies.
 
 ## Como funciona
 
 - Vários links de uma vez (um por linha) entram numa fila que processa até 3 itens ao mesmo tempo.
 - Se a conexão cair, o item tenta de novo sozinho (até 3 vezes) e continua de onde parou.
+- Se nem assim o site entregar um pedaço do vídeo, o YTA salva sem ele e avisa: "Faltou 1 pedaço" na
+  lista, "Incompleto" na janela de andamento. Com mais de 3 faltando, é falha.
 - Cada arquivo é baixado em pedaços, 8 ao mesmo tempo (como o IDM): o YouTube limita a velocidade
-  por conexão, e assim o vídeo passa de ~15 MB/s para ~65–70 MB/s.
+  por conexão, e assim o vídeo passa de ~15 MB/s para ~65–70 MB/s. Os pedaços ficam guardados até o
+  vídeo terminar de baixar, para retomar sem perder nenhum: enquanto baixa, ele ocupa o dobro na pasta
+  temporária do Windows.
 - O yt-dlp usa o próprio YTA como motor JavaScript (Node embutido), que ele exige para o YouTube.
-- O `yt-dlp.exe` oficial é baixado do GitHub na primeira abertura (para `%APPDATA%\yta\bin`) e
-  atualizado a cada abertura — o YouTube quebra versões antigas com frequência.
+- O `yt-dlp.exe` oficial é baixado do GitHub na primeira abertura (para `%APPDATA%\yta\bin`, conferido
+  por SHA-256) e atualizado ao abrir e a cada 12 h com o app aberto — o YouTube quebra versões antigas
+  com frequência.
 - O yt-dlp só baixa; a gravação final é feita pelo ffmpeg (build "essentials" da gyan.dev, a fonte
   de Windows indicada pelo ffmpeg.org; versão fixada em `scripts/fetch-ffmpeg.mjs` e conferida por
   SHA-256, que `npm start` e `npm run dist` baixam para `vendor/` quando falta), que informa o

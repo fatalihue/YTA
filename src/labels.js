@@ -24,6 +24,9 @@ export const FORMAT_LABEL = { m4a: 'M4A', opus: 'Opus', mp3: 'MP3', video: 'Víd
 export const ACTIVE = ['preparing', 'download', 'convert'];
 export const PENDING = ['queued', 'listing', 'paused', ...ACTIVE];
 
+/** O site não entregou alguns pedaços e o vídeo foi salvo sem eles (runJob, em electron/main.cjs). */
+export const missingText = (n) => (n === 1 ? 'Faltou 1 pedaço' : `Faltaram ${n} pedaços`);
+
 /** O que está acontecendo com o item, em palavras (lista e janela de andamento usam as mesmas). */
 export function phaseText(it) {
   const r = it.retry;

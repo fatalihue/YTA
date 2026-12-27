@@ -56,23 +56,27 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 ready.then(updateAction);
 
-async function call(path, { method = 'GET', body } = {}) {
+/** `limit`: quanto esperar a resposta. Sem teto, um YTA travado segurava o download do navegador. */
+async function call(path, { method = 'GET', body, limit = 5000 } = {}) {
   const candidates = port ? [port, ...PORTS.filter((p) => p !== port)] : PORTS;
+  let slow = false;
   for (const p of candidates) {
     try {
       const res = await fetch(`http://127.0.0.1:${p}${path}`, {
         method,
         headers: { 'X-YTA': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(limit),
       });
       if (res.status === 403 || res.status === 404) continue; // outra coisa nessa porta
       port = p;
       setAppOnline(true);
       return await res.json();
-    } catch {
-      // nada escutando nessa porta
+    } catch (err) {
+      slow ||= err.name === 'TimeoutError'; // ocupado; nos outros casos, nada escutando nessa porta
     }
   }
+  if (slow) return null; // não respondeu a tempo: não é o mesmo que fechado
   port = null;
   setAppOnline(false);
   return null; // YTA fechado
@@ -112,6 +116,10 @@ async function migrateCapture() {
  * em storage.session porque o serviço de fundo dorme e perde a memória. */
 const KNOWN = /(^|\.)(youtube\.com|youtu\.be|instagram\.com)$/;
 const mediaKey = (tabId) => `media:${tabId}`;
+// Uma mudança de cada vez: com vários arquivos ao mesmo tempo, cada um regravava a lista que tinha
+// lido antes do outro, e sobrava só o último.
+let mediaTurn = Promise.resolve();
+const changeMedia = (fn) => (mediaTurn = mediaTurn.then(fn).catch(() => {}));
 
 function mediaKind(details) {
   const u = details.url;
@@ -132,20 +140,21 @@ chrome.webRequest.onBeforeRequest.addListener(
     const kind = mediaKind(d);
     if (!kind) return;
     const key = mediaKey(d.tabId);
-    chrome.storage.session.get(key).then((got) => {
-      const list = got[key] || [];
+    changeMedia(async () => {
+      const list = (await chrome.storage.session.get(key))[key] || [];
       if (list.some((m) => m.url === d.url)) return;
       list.push({ url: d.url, kind, frameId: d.frameId, time: Date.now() });
-      chrome.storage.session.set({ [key]: list.slice(-30) });
+      await chrome.storage.session.set({ [key]: list.slice(-30) });
     });
   },
   { urls: ['http://*/*', 'https://*/*'], types: ['media', 'xmlhttprequest', 'other'] },
 );
 
-chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove(mediaKey(tabId)));
+const forgetMedia = (tabId) => changeMedia(() => chrome.storage.session.remove(mediaKey(tabId)));
+chrome.tabs.onRemoved.addListener(forgetMedia);
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   // Carregamento novo da página (não a troca de endereço dentro do mesmo site): esquece os arquivos.
-  if (info.status === 'loading' && info.url) chrome.storage.session.remove(mediaKey(tabId));
+  if (info.status === 'loading' && info.url) forgetMedia(tabId);
 });
 
 /** O melhor candidato: a 1ª lista HLS do quadro (costuma ser a "master", com todas as qualidades). */
@@ -186,12 +195,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return ping();
       case 'enqueue': {
         const request = sender.tab ? await enrich(msg.request, sender.tab, sender.frameId, sender.url) : msg.request;
-        return (await call('/enqueue', { method: 'POST', body: request })) || { ok: false, offline: true };
+        return (await call('/enqueue', { method: 'POST', body: request, limit: 20_000 })) || { ok: false, offline: true };
       }
       case 'status':
         return (await call(`/status?id=${encodeURIComponent(msg.id)}`)) || { phase: 'offline' };
       case 'probe':
-        return (await call(`/probe?url=${encodeURIComponent(msg.url)}`)) || { ok: false, offline: true };
+        // O navegador encerra o serviço de fundo que espera uma resposta por mais de 30 s.
+        return (await call(`/probe?url=${encodeURIComponent(msg.url)}`, { limit: 28_000 })) || { ok: false, offline: true };
       case 'reveal':
         return call('/reveal', { method: 'POST', body: { id: msg.id } });
       case 'show':
@@ -261,7 +271,7 @@ async function offerToYta(item) {
     cookies: await cookiesFor([url, item.url]),
     userAgent: navigator.userAgent,
   };
-  const r = await Promise.race([call('/capture', { method: 'POST', body }), new Promise((res) => setTimeout(() => res(null), 15_000))]);
+  const r = await call('/capture', { method: 'POST', body, limit: 15_000 });
   return Boolean(r?.ok);
 }
 
@@ -285,9 +295,21 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 chrome.runtime.onStartup.addListener(() => ping());
 
+/* Instalou, ou recarregou porque o YTA atualizou: nas páginas já abertas não há botão, ou há o antigo,
+ * sem ligação com a extensão (ficava parado em "Enviando…"). Elas recebem o script de novo e o antigo
+ * se retira (content.js). */
+async function reachOpenTabs() {
+  for (const tab of await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'], discarded: false })) {
+    if (/^http:\/\/127\.0\.0\.1[:/]/.test(tab.url)) continue; // como em exclude_matches
+    // Falha em páginas que o navegador protege (loja de extensões): ficam sem o botão, como sempre.
+    chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['content.js'] }).catch(() => {});
+  }
+}
+
 chrome.runtime.onInstalled.addListener(() => {
   ping();
   ready.then(syncMenus);
+  reachOpenTabs();
 });
 
 /* Clique direito, com a última escolha. */
@@ -300,9 +322,10 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const base = { url, ...(choice || { format: 'm4a' }) };
   // Link: aponta para outra página, então o arquivo que esta aba toca não serve de plano B.
   const request = info.menuItemId === 'yta-link' ? base : await enrich(base, tab, info.frameId || 0, info.frameUrl);
-  const r = await call('/enqueue', { method: 'POST', body: request });
+  const r = await call('/enqueue', { method: 'POST', body: request, limit: 20_000 });
   if (!r && tab?.id) {
-    // YTA fechado: a página abre o yta:// (o Chrome pergunta uma vez) e tenta de novo.
-    chrome.tabs.sendMessage(tab.id, { type: 'launch-and-enqueue', request }).catch(() => {});
+    // YTA fechado: a página abre o yta:// (o Chrome pergunta uma vez) e tenta de novo. Só o quadro
+    // principal: cada player ou anúncio embutido abriria a sua pergunta.
+    chrome.tabs.sendMessage(tab.id, { type: 'launch-and-enqueue', request }, { frameId: 0 }).catch(() => {});
   }
 });

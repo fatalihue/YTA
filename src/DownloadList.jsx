@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { AlertCircle, CircleSlash, Film, FolderOpen, ListVideo, MoreHorizontal, Music, Pause, Play, RotateCw, Search, X } from 'lucide-react';
 import { Button, IconButton, Menu } from './ui.jsx';
-import { ACTIVE, bytes, dayLabel, decimal, duration, extOf, fileUrl, FORMAT_LABEL, folderName, phaseText, shortUrl, siteLabel, timeLabel, ytThumb } from './labels.js';
+import { ACTIVE, bytes, dayLabel, decimal, duration, extOf, fileUrl, FORMAT_LABEL, folderName, missingText, phaseText, shortUrl, siteLabel, timeLabel, ytThumb } from './labels.js';
 
 /*
  * A lista única (2.0): "Agora" (o que vai baixar ou está baixando) e, embaixo, o que terminou,
@@ -83,7 +83,7 @@ function Swap({ rest, actions, inline = false }) {
   );
 }
 
-const rowClass = 'group flex min-w-0 items-center gap-3 rounded-control px-3 py-2 hover:bg-bg-card focus-within:bg-bg-card';
+const rowClass = 'group row-lazy flex min-w-0 items-center gap-3 rounded-control px-3 py-2 hover:bg-bg-card focus-within:bg-bg-card';
 
 /* ---------- Em andamento (fila) ---------- */
 export const ActiveRow = memo(
@@ -221,7 +221,10 @@ export const DoneRow = memo(
         />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <p className={`truncate ${file ? 'font-mono text-minor leading-[inherit]' : ''} ${exists ? '' : 'text-text-secondary'}`}>{entry.title || shortUrl(entry.url)}</p>
-          <p className="truncate text-minor text-text-secondary tabular-nums">{meta}</p>
+          <p className="truncate text-minor text-text-secondary tabular-nums">
+            {exists && entry.missing > 0 && <span className="text-warning-fg">{missingText(entry.missing)} · </span>}
+            {meta}
+          </p>
         </div>
         <Swap
           rest={<span className="text-minor text-text-tertiary tabular-nums">{timeLabel(entry.at)}</span>}

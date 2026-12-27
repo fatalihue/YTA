@@ -91,6 +91,11 @@
     "tailwindcss": "^4.3.3",
     "vite": "^8.4.4"
   },
+  "overrides": {
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
+  },
   "author": "fatalihue",
   "repository": {
     "type": "git",
