@@ -3,23 +3,47 @@
 // valha, o yt-dlp pede login, a API de item responde 401 e a página apaga o `sessionid` já na primeira
 // resposta; e a API sem `Sec-Fetch-Site` devolve a página do site em vez do JSON.
 // Story 111: a sessão do perfil vale. Story 222: o Instagram acabou de encerrá-la, e só aceita a que o
-// "usuário" cria na janela de login. YouTube: só entrega o vídeo com os cookies da conta.
+// "usuário" cria na janela de login. YouTube: só entrega o vídeo com os cookies da conta; o que começa
+// com "velho", só depois que o navegador visita o site e renova a sessão.
+// Cada pedido aos sites vai para pedidos.txt: o teste confere que o app não insiste no que já foi recusado.
 const childProcess = require('node:child_process');
 const { EventEmitter } = require('node:events');
-const { readFileSync, writeFileSync } = require('node:fs');
+const { PassThrough } = require('node:stream');
+const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 
 let session = 'antiga'; // o `sessionid` do perfil (null = sem login)
 let accepted = 'antiga'; // o que o servidor aceita
+let google = 'velha'; // a sessão do YouTube no perfil
 let hidden = null; // o navegador escondido aberto
+const note = (what) => appendFileSync(join(process.env.YTA_TEST_USERDATA, 'pedidos.txt'), `${what}\n`);
+
+/** O yt-dlp que o app deixa aberto: só se sabe o que ele vai fazer quando as opções chegam pela entrada. */
+function waiting(exe, options) {
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, signalCode: null });
+  let text = '';
+  child.stdin.on('data', (c) => (text += c));
+  child.stdin.on('end', () => {
+    const args = text.split('\n').filter(Boolean).map((l) => l.slice(1, -1).replaceAll(`'"'"'`, "'"));
+    const real = childProcess.spawn(exe, args.length ? args : ['--version'], options);
+    child.pid = real.pid;
+    real.stdout.pipe(child.stdout);
+    real.stderr.pipe(child.stderr);
+    real.on('exit', (code, signal) => child.emit('exit', (child.exitCode = code), (child.signalCode = signal)));
+    real.on('close', (code) => setImmediate(() => child.emit('close', code)));
+  });
+  return child;
+}
 
 const realSpawn = childProcess.spawn;
 childProcess.spawn = (exe, args, options) => {
+  if (args.includes('--config-locations')) return waiting(exe, options);
   const link = args.findIndex((a) => /^https:\/\/www\.(instagram|youtube)\.com\/\w/.test(a));
   if (/yt-dlp/i.test(exe) && link >= 0) {
     const youtube = args[link].includes('youtube');
     const cookies = args.includes('--cookies') ? readFileSync(args[args.indexOf('--cookies') + 1], 'utf8') : '';
-    if (youtube && cookies.includes('LOGIN_INFO')) return realSpawn(exe, args.with(link, process.env.YTA_TEST_VIDEO), options);
+    note(`${args[link].split(/[=/]/).filter(Boolean).at(-1)} ${cookies ? 'com' : 'sem'} login${args.includes('--write-thumbnail') ? ' e a capa' : ''}`);
+    if (youtube && (args[link].includes('=velho') ? /LOGIN_INFO\s+nova/ : /LOGIN_INFO/).test(cookies)) return realSpawn(exe, args.with(link, process.env.YTA_TEST_VIDEO), options);
     const why = youtube ? "[youtube] x: Sign in to confirm you're not a bot." : '[instagram:story] You need to log in to access this content.';
     return realSpawn('cmd.exe', ['/d', '/c', `echo ERROR: ${why} 1>&2& exit 1`], options);
   }
@@ -47,9 +71,11 @@ childProcess.spawn = (exe, args, options) => {
 const cookie = (name, value, domain) => ({ name, value, domain, path: '/', secure: true, expires: Date.now() / 1000 + 86400 });
 function answer(method, params) {
   if (method === 'Storage.getCookies') {
-    return { cookies: [cookie('LOGIN_INFO', 'x', '.youtube.com'), ...(session ? [cookie('sessionid', session, '.instagram.com')] : [])] };
+    return { cookies: [cookie('LOGIN_INFO', google, '.youtube.com'), ...(session ? [cookie('sessionid', session, '.instagram.com')] : [])] };
   }
   if (method === 'Target.createTarget') {
+    note(`visita ${new URL(params.url).hostname}`);
+    if (params.url.includes('youtube')) google = 'nova';
     if (params.url.includes('instagram') && session !== accepted) session = null;
     return { targetId: 'aba' };
   }
@@ -68,6 +94,13 @@ globalThis.WebSocket = class extends EventTarget {
     const data = JSON.stringify({ id, result: answer(method, params) });
     setTimeout(() => this.dispatchEvent(Object.assign(new Event('message'), { data })));
   }
+};
+
+// A capa de um vídeo antigo do YouTube: os tamanhos maiores não existem, e o seguinte é o que serve.
+require('electron').net.fetch = async (url) => {
+  const size = /\/(\w+)\.jpg$/.exec(url)[1];
+  if (size === 'sddefault') return new Response(readFileSync(process.env.YTA_TEST_COVER));
+  return size === 'hqdefault' ? new Response('a menor de todas') : new Response(null, { status: 404 });
 };
 
 const realFetch = globalThis.fetch;

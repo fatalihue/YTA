@@ -38,7 +38,8 @@ O feed é o `latest.yml` da release mais recente, lido pelo endereço fixo
   tudo** no cabeçalho). Embaixo, o que terminou, por dia (Hoje, Ontem, 12 de nov.), com miniatura,
   site, formato, tamanho e pasta: o mouse em cima mostra **Mostrar na pasta** e o menu (Abrir,
   Baixar de novo, Copiar link, Tirar da lista); duplo clique abre. A lupa busca nos baixados e o "…"
-  limpa as falhas ou o histórico. Falhas ficam na lista com o motivo e **Tentar de novo**.
+  limpa as falhas ou tudo o que já terminou (os arquivos ficam nas pastas). Falhas ficam na lista com o
+  motivo e **Tentar de novo**.
 - **Ajustes** (ícone na barra de título ou Ctrl+,): uma página com Pastas (áudio, vídeo, arquivos),
   Formato (qualidade do MP3, vídeo compatível com WhatsApp), Contas (YouTube, Instagram), Navegador
   (a extensão e as chaves dos downloads do navegador) e Sistema (iniciar com o Windows, versão).
@@ -51,7 +52,8 @@ Um botão **"Baixar"** (uma pílula) aparece no canto dos vídeos de qualquer si
 próprias no YouTube (página, Shorts, miniaturas, prévias, players embutidos) e no Instagram (feed,
 reels, posts, stories) —, como o do IDM:
 
-- **clique na pílula**: baixa com a última escolha (ex.: "Baixar M4A");
+- **clique na pílula**: baixa com a última escolha (ex.: "Baixar M4A"). Com o mouse parado nela, o YTA
+  já consulta o vídeo, e o clique o encontra adiantado;
 - **setinha**: menu com áudio (M4A, Opus, MP3), vídeo (Melhor ou as resoluções daquele vídeo, com o
   tamanho), a chave "Compatível com WhatsApp" e **Não mostrar em …** (o site todo; desfaz pelo popup);
 - **×** no fim da pílula, discreto: um clique e ela some naquele vídeo (volta ao recarregar a página;
@@ -156,9 +158,7 @@ npm run release -- "- Novidade 1" "- Novidade 2"
 ou derruba pedaços do vídeo: conta os quadros do arquivo), a retomada, a queda da janela, o login (com um
 Instagram de mentira, `scripts/test-login.cjs`), o atualizador e a extensão no Edge (se o YouTube recusar a
 rede sem login, um vídeo local entra no lugar dele e o teste avisa), e no fim compara o estado do YTA
-instalado com o de antes; as capturas ficam em
-`test-results/`. Por
-baixo, o app de desenvolvimento abre num perfil isolado: `YTA_TEST_USERDATA`
+instalado com o de antes; as capturas ficam em `test-results/`. Por baixo, o app de desenvolvimento abre num perfil isolado: `YTA_TEST_USERDATA`
 (histórico, fila, ajustes, localStorage) e `YTA_TEST_DOWNLOADS` (Downloads, Música e Vídeos). Para a
 tela de atualização, `YTA_UPDATE_URL` aponta para um feed em localhost: baixa para
 `%LOCALAPPDATA%\yta-updater-test` (não o cache do app instalado) e nunca instala. Em modo de teste o
@@ -262,16 +262,23 @@ do mesmo IP) ou exige login por restrição de idade; o Instagram exige login pa
 "Entrar nas contas…", nos Ajustes, abre o Chrome (ou o Edge, se não houver Chrome) num perfil separado,
 só do YTA, com abas do YouTube e do Instagram (dá para abrir qualquer outro site nessa janela); "Entrar
 e tentar de novo", num item, abre só o site dele. Entre e feche a janela. O login fica
-nesse perfil, sem mexer no seu navegador, e é usado **apenas** quando o site exige: o app reabre o
-perfil invisível, renova os cookies e o item tenta de novo sozinho. No disco, os cookies ficam só nesse
-perfil, cifrados pelo navegador; o yt-dlp os recebe num arquivo temporário, apagado assim que ele
-termina. "Sair" apaga o perfil e os cookies. Se o site encerra a sessão (o Instagram faz isso), o item falha
+nesse perfil, sem mexer no seu navegador, e é usado **apenas** quando o site exige: o app lê os cookies do
+perfil (invisível, em 0,4 s, sem abrir o site) e o item tenta de novo sozinho. Se a recusa foi à rede inteira
+(o pedido de robô, o limite de acessos), os itens daquele site começam já com o login por 24 h, sem perder 3 s
+cada um na tentativa que falharia. Se a sessão envelheceu, o navegador visita o site e a renova. No disco, os
+cookies ficam só nesse perfil, cifrados pelo navegador; o yt-dlp os recebe num arquivo temporário, apagado
+assim que ele termina. "Sair" apaga o perfil e os cookies. Se o site encerra a sessão (o Instagram faz isso), o item falha
 com "O login do Instagram expirou. Entre de novo.", os Ajustes voltam a "Não conectado" e, depois de entrar,
 ele baixa sozinho.
 
 ## Como funciona
 
 - Vários links de uma vez (um por linha) entram numa fila que processa até 3 itens ao mesmo tempo.
+- **Para começar rápido:** o que demora é o site dizer onde estão os arquivos do vídeo (~4 s no YouTube com
+  login). O download parte da consulta que a prévia, o menu da extensão ou o mouse parado na pílula já
+  fizeram (vale por 10 min), e aí começa em menos de 1 s. Depois de cada uso, um yt-dlp fica aberto por 3 min
+  à espera do próximo (0,7 s a menos, 73 MB de memória). A capa do M4A e do MP3, no YouTube, vem enquanto o
+  áudio baixa.
 - Se a conexão cair, o item tenta de novo sozinho (até 3 vezes) e continua de onde parou.
 - Se nem assim o site entregar um pedaço do vídeo, o YTA salva sem ele e avisa: "Faltou 1 pedaço" na
   lista, "Incompleto" na janela de andamento. Com mais de 3 faltando, é falha.

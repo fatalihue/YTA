@@ -728,15 +728,22 @@ export default function App() {
     setItems((list) => list.filter((it) => it.id !== item.id));
   };
   const failed = (it) => it.phase === 'error' || it.phase === 'cancelled';
-  function clearFailed() {
-    itemsRef.current.filter(failed).forEach(dropWork);
-    setItems((list) => list.filter((it) => !failed(it)));
+  const ended = (it) => !PENDING.includes(it.phase);
+  function clearItems(which) {
+    itemsRef.current.filter(which).forEach(dropWork);
+    setItems((list) => list.filter((it) => !which(it)));
+  }
+  /** O que terminou nesta sessão está também na fila: apagar só o histórico gravado deixava a lista como estava. */
+  function clearHistory() {
+    clearItems(ended);
+    setSearch(null); // aberta, ela filtraria os próximos
+    api.historyClear().then(refreshHistory);
   }
   function confirmClearHistory() {
     setNotice({
-      text: 'Limpar todo o histórico de baixados? Os arquivos continuam nas pastas.',
+      text: 'Limpar todo o histórico, falhas e cancelados? Os arquivos continuam nas pastas.',
       actions: [
-        { label: 'Limpar histórico', run: () => api.historyClear().then(refreshHistory) },
+        { label: 'Limpar histórico', run: clearHistory },
         { label: 'Cancelar', run: () => {} },
       ],
     });
@@ -989,7 +996,7 @@ export default function App() {
               search={search}
               setSearch={setSearch}
               hasFailed={hasFailed}
-              onClearFailed={clearFailed}
+              onClearFailed={() => clearItems(failed)}
               onClearHistory={confirmClearHistory}
               hasHistory={history.length > 0}
             />

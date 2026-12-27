@@ -478,8 +478,21 @@
     }
   }
 
+  // O mouse parou no "Baixar": o YTA já consulta o vídeo, e o clique o encontra adiantado. Só passar por
+  // cima não conta, nem o botão aparecer.
+  let resting = null;
+  mainBtn.addEventListener('pointerenter', (e) => {
+    if (!e.isTrusted) return;
+    clearTimeout(resting);
+    resting = setTimeout(() => {
+      refreshUrl();
+      if (videoUrl && !jobs.has(videoUrl)) ask({ type: 'prepare', url: videoUrl });
+    }, 100);
+  });
+  mainBtn.addEventListener('pointerleave', () => clearTimeout(resting));
   mainBtn.addEventListener('click', (e) => {
     if (!e.isTrusted) return; // .click() da página não baixa nada
+    clearTimeout(resting);
     refreshUrl(); // o vídeo pode ter trocado desde o último movimento do mouse
     const job = videoUrl && jobs.get(videoUrl);
     if (job?.phase === 'done') return ask({ type: 'reveal', id: job.id });

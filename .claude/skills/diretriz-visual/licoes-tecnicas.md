@@ -260,3 +260,13 @@ foco, tipografia ou fazer codemod.
 66. **Trocar o que o processo principal usa, num teste:** `electron -r arquivo.cjs <pasta>` roda antes do app.
     Depois não adianta: o `main.cjs` desestrutura `spawn` ao carregar. É assim que `test-login.cjs` põe um
     Instagram e um navegador de mentira no lugar dos de verdade.
+67. **O `yt-dlp.exe` se descompacta no TEMP (31 MB, `_MEI…`) e só limpa se terminar sozinho:** cada pausa ou
+    cancelamento (`taskkill /F`) deixava uma pasta para sempre. Um TEMP por execução, apagado no `close`.
+68. **Reaproveitar uma consulta (`-J`) no download (`--load-info-json`):** ela vem com o formato que o yt-dlp
+    escolheria sozinho misturado aos dados do vídeo; sem tirar esses campos, um M4A sai com a altura do vídeo.
+    Página com vários vídeos pede `--no-clean-info-json`. O arquivo leva cookies e endereços assinados: tratar
+    como o de cookies. Se falhar, ele não volta à página sozinho: quem consulta de novo é o app.
+69. **yt-dlp aberto à espera (`--config-locations -`):** lê as opções da entrada, uma por linha, na página de
+    código do Windows (não em UTF-8): caminho com acento chega errado. Fechar a entrada o encerra e ele se limpa.
+70. **`--write-thumbnail` vem antes do download e testa os tamanhos um por vez:** em vídeo antigo do YouTube
+    são 6 respostas 404, ~4 s até o áudio começar. Para medir onde o tempo vai, uma linha por etapa com a hora.

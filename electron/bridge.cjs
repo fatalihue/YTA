@@ -381,6 +381,11 @@ function startServer() {
       if (req.method === 'GET' && url.pathname === '/probe') {
         return send(res, await ctx.probe(url.searchParams.get('url') || ''));
       }
+      // O mouse parou no botão "Baixar": o YTA adianta a consulta, e a extensão não espera por ela.
+      if (req.method === 'POST' && url.pathname === '/prepare') {
+        ctx.prepare(String((await readJson(req))?.url || ''));
+        return send(res, { ok: true });
+      }
       if (req.method === 'POST' && url.pathname === '/reveal') {
         const it = items.get(Number((await readJson(req))?.id));
         if (it?.file) shell.showItemInFolder(it.file);

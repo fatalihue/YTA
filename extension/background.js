@@ -202,6 +202,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'probe':
         // O navegador encerra o serviço de fundo que espera uma resposta por mais de 30 s.
         return (await call(`/probe?url=${encodeURIComponent(msg.url)}`, { limit: 28_000 })) || { ok: false, offline: true };
+      case 'prepare':
+        return call('/prepare', { method: 'POST', body: { url: msg.url } });
       case 'reveal':
         return call('/reveal', { method: 'POST', body: { id: msg.id } });
       case 'show':

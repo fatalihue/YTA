@@ -148,12 +148,13 @@ function writeState(file, state) {
 }
 
 /**
- * Baixa `url` para `part`. stateFile guarda os pedaços (retomada). onProgress recebe
+ * Baixa `url` para `part`. known: o que `probe` acabou de responder sobre ele (poupa outra consulta).
+ * stateFile guarda os pedaços (retomada). onProgress recebe
  * { done, size, speed, eta, conns, peak } (peak: o máximo de conexões ao mesmo tempo) e, no último
  * aviso, true como segundo argumento. Cancelar/pausar: abortar `signal` (o estado fica salvo).
  */
-async function download({ url, opts = {}, part, stateFile, signal, onProgress = () => {}, connections = CONNECTIONS }) {
-  const info = await probe(url, opts, signal);
+async function download({ url, known = null, opts = {}, part, stateFile, signal, onProgress = () => {}, connections = CONNECTIONS }) {
+  const info = known || (await probe(url, opts, signal));
   const saved = readState(stateFile);
   const canResume =
     saved &&
